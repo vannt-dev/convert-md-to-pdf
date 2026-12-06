@@ -6,7 +6,7 @@ const { getThemeStyles } = require('./themes');
 // The browser libraries the page loads from the CDN: the versions the extension ships
 // (devDependencies in package.json; a test keeps them the same).
 const KATEX_VERSION = '0.19.1';
-const MERMAID_VERSION = '12.3.0';
+const MERMAID_VERSION = '12.4.1';
 // Mind maps (```markmap blocks): markmap-view draws them with d3.
 const MARKMAP_VERSION = '0.18.13';
 const D3_VERSION = '7.9.2';
