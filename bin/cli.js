@@ -6,7 +6,8 @@ const path = require('path');
 const fs = require('fs');
 const { convertMarkdownToPdf } = require('../src/core/index');
 const { formatProblem } = require('../src/core/references');
-const { normalizePageNumbersArgs, parseMarginText } = require('../src/cli/options');
+const { formatA11yFinding } = require('../src/core/accessibility');
+const { A11Y_MODES, normalizeOptionalValueArgs, parseMarginText } = require('../src/cli/options');
 const { findConfigFile, layerOptions, loadConfig } = require('../src/cli/config');
 const { parseFrontMatter } = require('../src/core/utils');
 const packageJson = require('../package.json');
@@ -49,6 +50,7 @@ program
   .option('--no-obsidian', 'Read Obsidian syntax (==highlight==, [[wikilinks]], ![[embeds]], callouts) as plain Markdown')
   .option('--no-outline', 'Leave out the PDF bookmarks (outline) made from the headings')
   .option('--strict', 'Fail, writing nothing, when a picture, a linked local file, an #anchor or a footnote is missing', false)
+  .option('--a11y [mode]', 'Report what makes the output hard to use with a screen reader (alt text, heading order, title, language, link text, table headers, CSS contrast); --a11y=strict also exits 1 when anything is found')
   .option('-b, --browser <path>', 'Custom Chrome/Edge executable path')
   .option('--config <path>', 'Project config file (default: .mdpdfrc or .mdpdfrc.json here or in a parent)')
   .option('--no-config', 'Do not read a project config file')
@@ -72,6 +74,11 @@ program
       }
       // Options that do not depend on the front matter: flag, then config file, then default.
       const options = { format: 'pdf', theme: 'modern', font: 'Inter', pageSize: 'A4', ...layerOptions(flags, config) };
+      // Set on the command line only: the front matter cannot turn the check off.
+      const a11y = cliOptions.a11y === undefined ? null : cliOptions.a11y === true ? 'report' : String(cliOptions.a11y).toLowerCase();
+      if (a11y !== null && !A11Y_MODES.includes(a11y)) {
+        throw new Error(`--a11y takes "strict" or no value, not "${cliOptions.a11y}"`);
+      }
 
       const fromStdin = inputArgs.includes(STDIN);
       let stdinMarkdown = null;
@@ -116,6 +123,7 @@ program
         if (options.pageNumbers) console.log(`   Pages:  Page numbers (${options.pageNumbers === true ? 'full' : options.pageNumbers})`);
         if (options.css) console.log(`   CSS:    ${path.resolve(options.css)}`);
         if (options.strict) console.log('   Strict: a file with broken references is not written');
+        if (a11y) console.log(`   A11y:   accessibility check${a11y === 'strict' ? ' (strict: exit code 1 when anything is found)' : ''}`);
         console.log('   (a file\'s front matter can change these for that file)');
 
         let targetOutputDir = null;
@@ -135,6 +143,9 @@ program
         // With --strict: the files left unwritten because of broken references.
         let refused = 0;
         let brokenReferences = 0;
+        // With --a11y: the accessibility findings, and the files that have any.
+        let a11yFindings = 0;
+        let a11yFiles = 0;
         for (const file of inputFiles) {
           const fileBaseName = path.parse(file).name;
           let fileOutPath = null;
@@ -178,6 +189,7 @@ program
               obsidian: fileOptions.obsidian,
               outline: fileOptions.outline,
               strict: fileOptions.strict,
+              a11y: a11y !== null,
               executablePath: fileOptions.browser
             });
           } catch (err) {
@@ -194,11 +206,24 @@ program
           (result.warnings || []).forEach(warning => console.error(`   \x1b[33m⚠ Warning:\x1b[0m ${warning}`));
           const outPathDisplay = result.outputPath;
           console.log(`   \x1b[32m✔ File saved:\x1b[0m ${outPathDisplay}`);
+          if (result.accessibility) {
+            if (result.accessibility.length) {
+              console.error(`   \x1b[33m♿ Accessibility:\x1b[0m ${result.accessibility.length} problem(s)`);
+              result.accessibility.forEach(finding => console.error(`   \x1b[33m⚠\x1b[0m ${formatA11yFinding(finding)}`));
+              a11yFindings += result.accessibility.length;
+              a11yFiles++;
+            } else {
+              console.log('   \x1b[32m♿ Accessibility:\x1b[0m no accessibility problems found');
+            }
+          }
           count++;
         }
 
         if (refused > 0) {
           throw new Error(`--strict: ${brokenReferences} broken reference(s); ${refused} of ${inputFiles.length} file(s) not written.`);
+        }
+        if (a11y === 'strict' && a11yFindings > 0) {
+          throw new Error(`--a11y=strict: ${a11yFindings} accessibility problem(s) in ${a11yFiles} file(s); the files were written.`);
         }
         const duration = ((Date.now() - startTime) / 1000).toFixed(2);
         console.log(`\x1b[32m✨ Conversion complete!\x1b[0m ${count} file(s) generated in ${duration}s.`);
@@ -304,4 +329,4 @@ function expandInputFiles(args) {
   return Array.from(filesSet);
 }
 
-program.parse(normalizePageNumbersArgs(process.argv));
+program.parse(normalizeOptionalValueArgs(process.argv));

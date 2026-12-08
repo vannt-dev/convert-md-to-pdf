@@ -62,6 +62,16 @@ anything else is not published by vannt-dev.
 - 🔖 **PDF Bookmarks (CLI)**: The PDF gets an outline (bookmarks) built from its headings, nested by level, so a PDF viewer's sidebar can jump to any section. On by default; `--no-outline` or `outline: false` in the front matter leaves it out. The extension prints through the browser's print dialog, which does not add bookmarks.
 - 📎 **File Includes (CLI)**: A line that holds only `@import "chapters/intro.md"` is replaced by that file, relative to the file the line is in. A Markdown file is inserted as Markdown (without its front matter) and may import further files; any other file — `@import "src/app.js"` — is inserted as a code block labelled with its extension. Lines inside a code block are left alone, a missing file or files that import each other stop the conversion with the file and line, and watch mode follows the imported files. `--no-include` turns it off.
 - 🔒 **Strict Mode (CLI)**: `--strict` refuses a document with broken references instead of writing a file with holes in it: a picture that cannot be loaded (a missing or unreadable file, by relative path, absolute path or `file:///` address; for PDF also a web picture that does not answer), a link to a local file that does not exist, a link to an `#anchor` no heading has, and a footnote reference without a note. Every problem is listed with its file and line, also in imported files; that file is not written, the other inputs are still checked and converted, and the run ends with exit code 1. Works for PDF, HTML, Word and EPUB; `"strict": true` in `.mdpdfrc` turns it on for a repo. Code blocks and formulas are not searched. The anchors are those of the output: in PDF and HTML headings get them from `--toc`.
+- ♿ **Accessibility Check (CLI and extension)**: `--a11y` lists, while converting, what in the source makes the PDF hard to use with a screen reader, each with its file and line (also in imported files), a rule id and a short fix:
+  - `image-alt`: a picture without alt text, `![](chart.png)` or `<img>` without `alt` (`alt=""` is read as a decorative picture and is fine; Obsidian `![[picture.png]]` embeds are not checked);
+  - `heading-order`: a heading that skips a level on the way down (`#` then `###`); a front matter title counts as the level 1 above all;
+  - `document-title`: no `title` in the front matter and no level-1 heading;
+  - `document-lang`: no `lang` (or `language`) in the front matter, so the PDF says `en` and a screen reader may read, say, Vietnamese text with an English voice; add `lang: vi` (or your language);
+  - `link-text`: a link whose text is a bare address (`<https://…>`, a pasted URL), says nothing on its own (`here`, `click here`, `read more`) or is empty;
+  - `table-header`: a table without a header row (all header cells empty, or an HTML `<table>` without `<th>`);
+  - `text-contrast`: a rule in the custom CSS (`--css`) that sets both `color` and a plain background colour with less than 3:1 contrast between them (only the two values in the same rule are compared).
+
+  The file is written either way and the run ends with exit code 0; `--a11y=strict` ends it with exit code 1 when anything is found, for CI. Code blocks and code spans are not searched. The PDF already gets its title (front matter `title`, else the first `# heading`) and its language (front matter `lang`, default `en`, which `document-lang` reports) as document metadata, and its text is tagged. The findings are printed as text; there is no JSON output. In the extension, the **♿ Accessibility** button of the preview runs the same rules on the Markdown and the custom CSS and lists the findings by line.
 - 💡 **GitHub Callout Box Alerts**: Support for `> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`, `> [!IMPORTANT]`, and `> [!CAUTION]`.
 - 🟣 **Obsidian Markdown**: notes written in Obsidian convert as they look there. On by default; `--no-obsidian`, `"obsidian": false` in `.mdpdfrc`, `obsidian: false` in the front matter or the **Obsidian** box in the extension popup turn it off. Code spans and code blocks keep the syntax as written.
   - `==highlight==` is highlighted (yellow in PDF, HTML and Word; `<mark>` in EPUB).
@@ -130,6 +140,10 @@ npx md-pdf-studio book.md -f epub -o book.epub
 
 # Markdown from stdin ("-"): the output file must be named with -o
 cat notes.md | npx md-pdf-studio - -o notes.pdf
+
+# List accessibility problems; with =strict the run fails (exit code 1) when there are any
+npx md-pdf-studio report.md --a11y
+npx md-pdf-studio docs/ -o dist/ --a11y=strict
 ```
 
 With `-` as the input, the Markdown is read from stdin. It has no file name, so `-o <file>` must name the output file, and `-` must be the only input (no `--watch`). Relative paths in it (pictures, `@import`) are resolved from the current folder, as if the Markdown were a file there.
@@ -181,6 +195,7 @@ toc: true
 | `--no-obsidian` | | Read Obsidian syntax (`==highlight==`, `[[wikilinks]]`, `![[embeds]]`, callouts) as plain Markdown | `false` |
 | `--no-outline` | | Leave out the PDF bookmarks (outline) made from the headings | `false` |
 | `--strict` | | Fail, writing nothing, when a picture, a linked local file, an `#anchor` or a footnote is missing | `false` |
+| `--a11y [strict]` | | List what makes the output hard to use with a screen reader (alt text, heading order, title, language, link text, table headers, CSS contrast); `--a11y=strict` also exits 1 when anything is found | off |
 | `-b, --browser <path>` | | Chrome, Edge or Chromium executable to print the PDF with | Found automatically |
 | `--config <path>` | | Project config file to read (see below) | `.mdpdfrc` or `.mdpdfrc.json`, if found |
 | `--no-config` | | Read no project config file | |
@@ -298,6 +313,8 @@ convert-md-to-pdf/
 │   │   ├── markmap.js       # ```markmap mind maps: Markdown to markmap's tree, drawn as a still SVG (shared with the extension)
 │   │   ├── omml.js          # KaTeX MathML to Word equations (OMML) and clean MathML for EPUB
 │   │   ├── references.js    # Broken image, link, anchor & footnote checks (--strict)
+│   │   ├── a11y.js          # Accessibility rules (--a11y) on Markdown and CSS (shared with the extension)
+│   │   ├── accessibility.js # --a11y findings placed at their file and line
 │   │   ├── docmodel.js      # Format-neutral document model (blocks of flat runs)
 │   │   ├── docx.js          # Word (.docx) writer
 │   │   ├── docx-browser.js  # Word export in the extension (bundled by scripts/bundle-docx.js)
