@@ -102,7 +102,43 @@ document.addEventListener('DOMContentLoaded', () => {
     btnPrint.addEventListener('click', () => {
       window.print();
     });
+
+    // Accessibility check: the CLI's --a11y rules (lib/a11y.js), on the Markdown and the custom CSS.
+    const btnA11y = document.getElementById('btn-a11y');
+    const a11yPanel = document.getElementById('a11y-panel');
+    if (btnA11y && a11yPanel && typeof MdPdfA11y !== 'undefined') {
+      btnA11y.addEventListener('click', () => {
+        const findings = [
+          ...MdPdfA11y.checkMarkdown(markdownText, { marked }).map((finding) => ({ ...finding, where: 'Line' })),
+          ...MdPdfA11y.checkCss(options.customCss || '').map((finding) => ({ ...finding, where: 'Custom CSS line' }))
+        ];
+        showA11yFindings(findings);
+      });
+      document.getElementById('btn-a11y-close').addEventListener('click', () => {
+        a11yPanel.hidden = true;
+      });
+    }
   });
+
+  function showA11yFindings(findings) {
+    const panel = document.getElementById('a11y-panel');
+    const list = document.getElementById('a11y-list');
+    document.getElementById('a11y-summary').textContent = findings.length
+      ? `♿ ${findings.length} accessibility problem${findings.length === 1 ? '' : 's'} in the source`
+      : '♿ No accessibility problems found';
+    list.replaceChildren(...findings.map((finding) => {
+      const item = document.createElement('li');
+      const rule = document.createElement('span');
+      rule.className = 'a11y-rule';
+      rule.textContent = `[${finding.rule}]`;
+      const hint = document.createElement('span');
+      hint.className = 'a11y-hint';
+      hint.textContent = ` Fix: ${finding.hint}`;
+      item.append(`${finding.where} ${finding.line}: `, rule, ` ${finding.message}.`, hint);
+      return item;
+    }));
+    panel.hidden = false;
+  }
 
   function downloadFile(blob, title, extension) {
     const url = URL.createObjectURL(blob);

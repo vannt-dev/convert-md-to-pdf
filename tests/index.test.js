@@ -2113,6 +2113,204 @@ Text`, { toc: true });
     assert.ok(xml.includes('w:highlight') && xml.includes('w:anchor="h_next"') && xml.includes('💡 Title'));
   });
 
+  // Accessibility check (--a11y)
+  {
+    const a11yApi = require('../src/core/a11y');
+    const { checkAccessibility, formatA11yFinding } = require('../src/core/accessibility');
+    const markedLib = require('marked');
+    // The findings of one rule, as "line" numbers.
+    const a11yLines = (markdown, rule) =>
+      a11yApi.checkMarkdown(markdown, { marked: markedLib }).filter(finding => finding.rule === rule).map(finding => finding.line);
+
+    test('a11y image-alt: pictures without alt text, in Markdown and HTML; code is not searched', () => {
+      assert.deepStrictEqual(a11yLines('# T\n\n![](a.png)\n\ntext <img src="b.png"> end\n', 'image-alt'), [3, 5]);
+      assert.deepStrictEqual(a11yLines('# T\n\n![  ](a.png)\n', 'image-alt'), [3]);
+      assert.deepStrictEqual(
+        a11yLines('# T\n\n![A cat](a.png)\n\n<img src="d.png" alt="">\n\n`![](x.png)` `<img src=y>`\n\n```\n![](z.png)\n<img src="z">\n```\n\n    ![](i.png)\n', 'image-alt'),
+        []
+      );
+      const [finding] = a11yApi.checkMarkdown('# T\n\n![](a.png)\n', { marked: markedLib });
+      assert.strictEqual(finding.rule, 'image-alt');
+      assert.ok(finding.message.includes('a.png'));
+      assert.ok(finding.hint.length > 0);
+    });
+
+    test('a11y heading-order: a heading that skips a level is reported', () => {
+      assert.deepStrictEqual(a11yLines('# A\n\n### C\n', 'heading-order'), [3]);
+      assert.deepStrictEqual(a11yLines('# A\n## B\n### C\n# D\n### E\n', 'heading-order'), [5]);
+      assert.deepStrictEqual(a11yLines('---\ntitle: X\n---\n### Deep\n', 'heading-order'), [4]);
+      assert.deepStrictEqual(a11yLines('# A\n## B\n### C\n## D\n# E\n## F\n', 'heading-order'), []);
+      assert.deepStrictEqual(a11yLines('---\ntitle: X\n---\n## Start\n### Sub\n', 'heading-order'), []);
+      assert.deepStrictEqual(a11yLines('Title\n=====\n\nSub\n---\n', 'heading-order'), []);
+      assert.deepStrictEqual(a11yLines('# A\n\n```\n### not a heading\n```\n', 'heading-order'), []);
+    });
+
+    test('a11y document-title: no front matter title and no level-1 heading', () => {
+      assert.deepStrictEqual(a11yLines('## Only a section\n\ntext\n', 'document-title'), [1]);
+      assert.deepStrictEqual(a11yLines('just text\n', 'document-title'), [1]);
+      assert.deepStrictEqual(a11yLines('```\n# in code\n```\n', 'document-title'), [1]);
+      assert.deepStrictEqual(a11yLines('# Title\n', 'document-title'), []);
+      assert.deepStrictEqual(a11yLines('Title\n=====\n', 'document-title'), []);
+      assert.deepStrictEqual(a11yLines('---\ntitle: "Report"\n---\n## Part\n', 'document-title'), []);
+      assert.deepStrictEqual(a11yLines('---\r\ntitle: Report\r\n---\r\n## Part\r\n', 'document-title'), []);
+    });
+
+    test('a11y link-text: bare URLs, "click here" and empty links are reported', () => {
+      const source = [
+        '# T', // 1
+        '[here](https://a.example)', // 2
+        '[Click here!](docs/a.md)', // 3
+        '<https://b.example>', // 4
+        'see https://c.example today', // 5
+        '[https://d.example](https://d.example)', // 6
+        '[](https://e.example)', // 7
+        'html <a href="x.html">read more</a>', // 8
+        ''
+      ].join('\n\n');
+      assert.deepStrictEqual(a11yLines(source, 'link-text'), [3, 5, 7, 9, 11, 13, 15]);
+      const good = [
+        '# T',
+        '[the setup guide](https://a.example)',
+        '[![Project logo](logo.png)](https://a.example)',
+        '<me@example.com>',
+        '<a href="x.html">the release notes</a>',
+        '<a href="x.html" aria-label="Release notes">here</a>',
+        '`[here](x)`',
+        ''
+      ].join('\n\n');
+      assert.deepStrictEqual(a11yLines(good, 'link-text'), []);
+    });
+
+    test('a11y table-header: tables without a header row are reported', () => {
+      assert.deepStrictEqual(a11yLines('# T\n\n|   |   |\n|---|---|\n| a | b |\n', 'table-header'), [3]);
+      assert.deepStrictEqual(a11yLines('# T\n\n<table>\n<tr><td>a</td></tr>\n</table>\n', 'table-header'), [3]);
+      assert.deepStrictEqual(a11yLines('# T\n\n| H | I |\n|---|---|\n| a | b |\n', 'table-header'), []);
+      assert.deepStrictEqual(a11yLines('# T\n\n| H |   |\n|---|---|\n| a | b |\n', 'table-header'), []);
+      assert.deepStrictEqual(a11yLines('# T\n\n<table>\n<tr><th>H</th></tr>\n<tr><td>a</td></tr>\n</table>\n', 'table-header'), []);
+    });
+
+    test('a11y text-contrast: low contrast between text and background in one CSS rule', () => {
+      const css = [
+        '/* a comment { color: #777; background: #888 } */', // 1
+        '.faint {', // 2
+        '  color: #777;', // 3
+        '  background: #888;', // 4
+        '}', // 5
+        'p { color: #000; background-color: #fff; }', // 6
+        'span { color: #999; }', // 7
+        '.glass { color: rgba(0, 0, 0, 0.5); background: #fff; }', // 8
+        '@media print { .x { color: rgb(200, 200, 200); background-color: white !important; } }', // 9
+        '.img { color: #111; background: url(x.png) #000; }', // 10
+        ''
+      ].join('\n');
+      const findings = a11yApi.checkCss(css);
+      assert.deepStrictEqual(findings.map(finding => [finding.rule, finding.line]), [['text-contrast', 2], ['text-contrast', 9]]);
+      assert.ok(/1\.\d+:1/.test(findings[0].message), findings[0].message);
+      assert.deepStrictEqual(a11yApi.checkCss(''), []);
+      assert.strictEqual(a11yApi.contrastRatio('#000', '#fff').toFixed(1), '21.0');
+    });
+
+    test('a11y: lines count the front matter; findings come in line order', () => {
+      const findings = a11yApi.checkMarkdown('---\nlang: en\n---\n## A\n\n#### B\n\n![](x.png)\n', { marked: markedLib });
+      assert.deepStrictEqual(findings.map(finding => `${finding.line} ${finding.rule}`), ['1 document-title', '6 heading-order', '8 image-alt']);
+    });
+
+    test('a11y (Node): file:line points into @import-ed files and the CSS file', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-pdf-a11y-'));
+      fs.writeFileSync(path.join(dir, 'part.md'), 'intro\n\n![](pic.png)\n');
+      fs.writeFileSync(path.join(dir, 'style.css'), 'body {}\n.x { color: #eee; background: #fff; }\n');
+      const main = path.join(dir, 'main.md');
+      const markdown = '# Main\n\n@import "part.md"\n\n[here](https://a.example)\n';
+      const { content, origins } = expandIncludes(markdown, main);
+      const findings = checkAccessibility(content, { file: main, origins, cssFile: path.join(dir, 'style.css') });
+      assert.deepStrictEqual(
+        findings.map(finding => [path.basename(finding.file), finding.line, finding.rule]),
+        [['part.md', 3, 'image-alt'], ['main.md', 5, 'link-text'], ['style.css', 2, 'text-contrast']]
+      );
+      const line = formatA11yFinding(findings[0]);
+      assert.ok(line.startsWith(`${path.join(dir, 'part.md')}:3: [image-alt] `), line);
+      assert.ok(line.includes('Fix: '), line);
+      assert.deepStrictEqual(checkAccessibility('# Fine\n\nText.\n', { file: main }), []);
+    });
+
+    await asyncTest('a11y (core): convertMarkdownToPdf returns the findings only when asked', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-pdf-a11y-core-'));
+      const input = path.join(dir, 'doc.md');
+      fs.writeFileSync(input, '# Doc\n\n### Skipped\n');
+      const asked = await convertMarkdownToPdf(input, path.join(dir, 'doc.html'), { format: 'html', a11y: true });
+      assert.deepStrictEqual(asked.accessibility.map(finding => finding.rule), ['heading-order']);
+      assert.ok(fs.existsSync(path.join(dir, 'doc.html')));
+      const plain = await convertMarkdownToPdf(input, path.join(dir, 'doc2.html'), { format: 'html' });
+      assert.strictEqual(plain.accessibility, undefined);
+    });
+
+    test('cli: --a11y reports, --a11y=strict exits 1 but still writes the file', () => {
+      const { spawnSync } = require('child_process');
+      const { normalizeOptionalValueArgs } = require('../src/cli/options');
+      const argv = ['node', 'cli.js'];
+      assert.deepStrictEqual(normalizeOptionalValueArgs([...argv, '--a11y', 'README.md']), [...argv, '--a11y=report', 'README.md']);
+      assert.deepStrictEqual(normalizeOptionalValueArgs([...argv, '--a11y', 'strict', 'a.md']), [...argv, '--a11y=strict', 'a.md']);
+      assert.deepStrictEqual(normalizeOptionalValueArgs([...argv, 'a.md', '--a11y']), [...argv, 'a.md', '--a11y=report']);
+      assert.deepStrictEqual(normalizeOptionalValueArgs([...argv, '--a11y=strict', 'a.md']), [...argv, '--a11y=strict', 'a.md']);
+
+      const root = path.join(__dirname, '..');
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-pdf-a11y-cli-'));
+      const bad = path.join(dir, 'bad.md');
+      const good = path.join(dir, 'good.md');
+      fs.writeFileSync(bad, '# Bad\n\n![](pic.png)\n');
+      fs.writeFileSync(good, '# Good\n\n![A chart of sales](pic.png)\n');
+      const cli = (...args) => spawnSync(process.execPath, ['bin/cli.js', ...args], { cwd: root, encoding: 'utf8' });
+      const out = path.join(dir, 'out.html');
+
+      const report = cli(bad, '--a11y', '-f', 'html', '-o', out);
+      assert.strictEqual(report.status, 0, report.stderr);
+      assert.ok(report.stderr.includes(`${bad}:3: [image-alt]`), report.stderr);
+
+      fs.rmSync(out, { force: true });
+      const strict = cli(bad, '--a11y=strict', '-f', 'html', '-o', out);
+      assert.strictEqual(strict.status, 1);
+      assert.ok(strict.stderr.includes('[image-alt]'), strict.stderr);
+      assert.ok(strict.stderr.includes('--a11y=strict: 1 accessibility problem'), strict.stderr);
+      assert.ok(fs.existsSync(out), 'the file is still written');
+
+      const spaced = cli('--a11y', 'strict', bad, '-f', 'html', '-o', out);
+      assert.strictEqual(spaced.status, 1);
+
+      const clean = cli(good, '--a11y=strict', '-f', 'html', '-o', out);
+      assert.strictEqual(clean.status, 0, clean.stderr);
+      assert.ok(clean.stdout.includes('no accessibility problems found'), clean.stdout);
+
+      const off = cli(bad, '-f', 'html', '-o', out);
+      assert.strictEqual(off.status, 0);
+      assert.ok(!off.stderr.includes('[image-alt]'));
+
+      const wrong = cli(bad, '--a11y=loud', '-f', 'html', '-o', out);
+      assert.strictEqual(wrong.status, 1);
+      assert.ok(wrong.stderr.includes('--a11y takes "strict" or no value'), wrong.stderr);
+    });
+
+    test('extension: ships the same accessibility check, with a button in the preview', () => {
+      const root = path.join(__dirname, '..');
+      assert.strictEqual(
+        fs.readFileSync(path.join(root, 'extension/lib/a11y.js'), 'utf8'),
+        fs.readFileSync(path.join(root, 'src/core/a11y.js'), 'utf8'),
+        'extension/lib/a11y.js is out of date: run `npm run fetch:libs`'
+      );
+      const html = fs.readFileSync(path.join(root, 'extension/preview/preview.html'), 'utf8');
+      assert.ok(html.includes('<script src="../lib/a11y.js"></script>'));
+      assert.ok(html.includes('id="btn-a11y"'));
+      const preview = fs.readFileSync(path.join(root, 'extension/preview/preview.js'), 'utf8');
+      assert.ok(preview.includes('MdPdfA11y.checkMarkdown('));
+      const vm = require('vm');
+      const context = vm.createContext({ marked: markedLib });
+      vm.runInContext(fs.readFileSync(path.join(root, 'extension/lib/a11y.js'), 'utf8'), context);
+      assert.deepStrictEqual(
+        Array.from(context.MdPdfA11y.checkMarkdown('# T\n\n![](x.png)\n', { marked: markedLib }), finding => finding.rule),
+        ['image-alt']
+      );
+    });
+  }
+
   console.log(`\n\x1b[33mSummary:\x1b[0m ${passed}/${total} tests passed.`);
   if (passed !== total) {
     process.exit(1);

@@ -11,6 +11,7 @@ const { markdownToEpub } = require('./epub');
 const { buildDocument, collectHeadings, collectMedia, mediaLookup } = require('./docmodel');
 const { BrokenReferencesError, findBrokenReferences, htmlIds } = require('./references');
 const { createVaultResolver, forgetVaultFiles } = require('./vault');
+const { checkAccessibility } = require('./accessibility');
 
 const FORMATS = ['pdf', 'html', 'docx', 'epub'];
 
@@ -103,10 +104,14 @@ function obsidianEnabled(markdown, options = {}) {
  *   (e.g. read from stdin); `inputPath` then need not exist and only places relative paths.
  *   `options.strict` refuses a document with broken references: nothing is written and the
  *   promise is rejected with a BrokenReferencesError that lists them in `problems`.
- *   `options.obsidian: false` reads Obsidian syntax as plain Markdown
- * @returns {Promise<{ outputPath: string, htmlPath: string, pdfPath: string, includedFiles: string[], warnings: string[] }>}
+ *   `options.obsidian: false` reads Obsidian syntax as plain Markdown.
+ *   `options.a11y` checks the source for what makes the output hard to use with a screen
+ *   reader (see accessibility.js); the file is written all the same
+ * @returns {Promise<{ outputPath: string, htmlPath: string, pdfPath: string, includedFiles: string[], warnings: string[],
+ *   accessibility?: Object[] }>}
  *   `outputPath` is the file that was asked for, whatever its format; `warnings` names what a
- *   Word or EPUB export could not draw (a diagram or formula kept as its source)
+ *   Word or EPUB export could not draw (a diagram or formula kept as its source);
+ *   `accessibility`, with `options.a11y`, lists the findings of the accessibility check
  */
 async function convertMarkdownToPdf(inputPath, outputPath, options = {}) {
   const absInputPath = resolvePath(inputPath);
@@ -155,6 +160,14 @@ async function convertMarkdownToPdf(inputPath, outputPath, options = {}) {
     if (problems.length) throw new BrokenReferencesError(absInputPath, problems);
   };
 
+  // With `a11y`, found on the Markdown as read, so that each finding names its own file and line.
+  let accessibility = {};
+  if (options.a11y) {
+    const frontMatter = parseFrontMatter(markdownContent).data;
+    const cssFile = options.cssFile || frontMatter.cssFile || frontMatter.css;
+    accessibility = { accessibility: checkAccessibility(markdownContent, { file: absInputPath, origins, cssFile }) };
+  }
+
   // Word and EPUB are written from the Markdown itself; the browser only draws the diagrams
   // and formulas, when there are any.
   if (format === 'docx' || format === 'epub') {
@@ -173,7 +186,8 @@ async function convertMarkdownToPdf(inputPath, outputPath, options = {}) {
       htmlPath: null,
       pdfPath: null,
       includedFiles,
-      warnings
+      warnings,
+      ...accessibility
     };
   }
 
@@ -199,7 +213,8 @@ async function convertMarkdownToPdf(inputPath, outputPath, options = {}) {
       htmlPath: absOutputPath,
       pdfPath: null,
       includedFiles,
-      warnings: []
+      warnings: [],
+      ...accessibility
     };
   }
 
@@ -225,7 +240,8 @@ async function convertMarkdownToPdf(inputPath, outputPath, options = {}) {
       htmlPath: tempHtmlPath,
       pdfPath: absOutputPath,
       includedFiles,
-      warnings: []
+      warnings: [],
+      ...accessibility
     };
   } catch (error) {
     // Clean up on failure
