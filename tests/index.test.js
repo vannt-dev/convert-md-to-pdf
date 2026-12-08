@@ -2129,6 +2129,29 @@ Text`, { toc: true });
         a11yLines('# T\n\n![A cat](a.png)\n\n<img src="d.png" alt="">\n\n`![](x.png)` `<img src=y>`\n\n```\n![](z.png)\n<img src="z">\n```\n\n    ![](i.png)\n', 'image-alt'),
         []
       );
+      // Code in a list item or a quote is not searched either; a real picture there is.
+      const nested = [
+        '# T', // 1
+        '', // 2
+        '- step', // 3
+        '', // 4
+        '  ```html', // 5
+        '  <img src="x.png">', // 6
+        '  <a href="x">here</a>', // 7
+        '  ```', // 8
+        '', // 9
+        '- shown <img src="real.png">', // 10
+        '', // 11
+        '> ```html', // 12
+        '> <img src="y.png">', // 13
+        '> <table><tr><td>a</td></tr></table>', // 14
+        '> ```', // 15
+        ''
+      ].join('\n');
+      assert.deepStrictEqual(
+        a11yApi.checkMarkdown(nested, { marked: markedLib }).map(finding => `${finding.line} ${finding.rule}`),
+        ['10 image-alt']
+      );
       const [finding] = a11yApi.checkMarkdown('# T\n\n![](a.png)\n', { marked: markedLib });
       assert.strictEqual(finding.rule, 'image-alt');
       assert.ok(finding.message.includes('a.png'));

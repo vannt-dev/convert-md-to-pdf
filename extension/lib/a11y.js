@@ -118,6 +118,15 @@
       if (at !== -1) cursor = at;
       if (token.type === 'code' || token.type === 'codespan') {
         if (at !== -1) codeRanges.push([at, at + token.raw.length]);
+        else {
+          // Code in a list item or a quote is read without its indent or `> `: found line by line.
+          for (const line of token.raw.split('\n')) {
+            const start = line.trim() ? text.indexOf(line, cursor) : -1;
+            if (start === -1 || start >= blockEnd) continue;
+            codeRanges.push([start, start + line.length]);
+            cursor = start + line.length;
+          }
+        }
       } else if (token.type === 'heading') {
         headings.push({ depth: token.depth, text: token.text, offset });
       } else if (token.type === 'image') {
