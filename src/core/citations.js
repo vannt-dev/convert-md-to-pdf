@@ -834,7 +834,11 @@
 
     const written = pass(true);
     for (const key of unknown) warnings.push(`Citation key not found in the bibliography: ${key}`);
-    if (!order.length) return { markdown: written.join('\n'), warnings, cited: [] };
+    if (!order.length) {
+      // Nothing cited: no list, and the placeholder goes too.
+      const kept = written.filter((text, index) => lines[index].kind !== 'refs' && lines[index].kind !== 'gone');
+      return { markdown: kept.join('\n'), warnings, cited: [] };
+    }
 
     const items = listed.map((work, index) => {
       const label = authorDate ? '' : `&#91;${index + 1}&#93; `;

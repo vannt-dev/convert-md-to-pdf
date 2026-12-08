@@ -2493,6 +2493,9 @@ Text`, { toc: true });
       // A placeholder inside a code block is an example.
       const example = run('# T\n\n[@smith2020]\n\n```\n<div id="refs"></div>\n```\n').markdown;
       assert.ok(example.includes('```\n<div id="refs"></div>\n```') && example.trimEnd().endsWith('</div>'), example);
+      // Nothing cited: the placeholder is dropped, not printed.
+      assert.strictEqual(run('# T\n\nNo citations.\n\n::: refs\n:::\n').markdown, '# T\n\nNo citations.\n\n');
+      assert.strictEqual(run('# T\n\n<div id="refs"></div>\n').markdown, '# T\n\n');
     });
 
     test('citations: entries list authors, year, title, container, volume(issue), pages, DOI or URL', () => {

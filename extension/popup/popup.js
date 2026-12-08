@@ -38,6 +38,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // The BibTeX file of the citations: picked here, or dropped together with the .md.
   let loadedBibliography = null;
   let loadedBibliographyName = '';
+  // History keeps up to ten documents in storage.local: a larger .bib is not kept with them.
+  const HISTORY_BIB_LIMIT = 200 * 1024;
 
   // Load saved preferences & draft
   chrome.storage.sync.get(['theme', 'font', 'pageSize', 'toc', 'cover', 'mermaid', 'markmap', 'katex', 'obsidian', 'customCss', 'pageNumbers', 'header', 'footer'], (items) => {
@@ -295,8 +297,8 @@ document.addEventListener('DOMContentLoaded', () => {
       title,
       markdown: markdownText,
       options: conversionOptions,
-      bibliography: loadedBibliography,
-      bibliographyName: loadedBibliographyName,
+      bibliography: loadedBibliography && loadedBibliography.length <= HISTORY_BIB_LIMIT ? loadedBibliography : null,
+      bibliographyName: loadedBibliography && loadedBibliography.length <= HISTORY_BIB_LIMIT ? loadedBibliographyName : '',
       timestamp: Date.now()
     });
 
