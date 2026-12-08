@@ -2352,6 +2352,275 @@ Text`, { toc: true });
     });
   }
 
+  // Citations from a BibTeX file (bibliography: refs.bib, [@key])
+  {
+    const cite = require('../src/core/citations');
+    // What a reader sees of an HTML fragment: tags dropped, entities read.
+    const seen = (html) => html
+      .replace(/<[^>]+>/g, '')
+      .replace(/&#(\d+);/g, (whole, code) => String.fromCodePoint(Number(code)))
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    const bib = [
+      '@string{jas = "Journal of " # "Applied Stuff"}',
+      '@Article{smith2020,',
+      '  author = {Smith, John Adam and Jane Doe},',
+      '  title = "A Study of {\\"O}sterreich \\& M{\\\'e}xico",',
+      '  journal = jas, year = 2020, volume = {12}, number = {3}, pages = {10--20},',
+      '  doi = {10.1000/xyz123}',
+      '}',
+      '@book{who2019, author = {{World Health Organization}}, title = {Global Report}, publisher = {WHO Press},',
+      '  year = {2019}, url = {https://who.int/report}}',
+      '@inproceedings(lee2018, author = {Lee, Chen and Kim, Min-Ji and Park, Soo and Choi, Ha},',
+      '  title = {Fast {GPU} Things}, booktitle = {Proceedings of Things}, year = {2018}, pages = {1-5})',
+      '@misc{unused, title = {Never Cited}, year = 2000}',
+      '@misc{evil, title = {<script>x</script> costs $5 and [^1] ==mark==}, url = {javascript:alert(1)}, year = 2001}'
+    ].join('\n');
+    const run = (markdown, options = {}) => cite.applyCitations(markdown, { bibtex: bib, ...options });
+
+    test('citations.parseBibtex: entries, braces, quotes, @string macros, # and months', () => {
+      const { entries, warnings } = cite.parseBibtex(
+        '@string{ pub = {Big} }\n@STRING(place = "Ha Noi")\nComment text with a@b.com.\n' +
+        '@book{b1, Title = {Nested {Braces} Kept}, publisher = pub # " House, " # place, month = jan, year = 1999}\n' +
+        '@comment{ ignore @book{not, title={x}} }\n@preamble{"\\newcommand{\\x}{y}"}\n'
+      );
+      assert.deepStrictEqual(warnings, []);
+      assert.deepStrictEqual(Array.from(entries.keys()), ['b1']);
+      const entry = entries.get('b1');
+      assert.strictEqual(entry.type, 'book');
+      assert.strictEqual(entry.fields.title, 'Nested {Braces} Kept');
+      assert.strictEqual(entry.fields.publisher, 'Big House, Ha Noi');
+      assert.strictEqual(entry.fields.month, 'January');
+      assert.strictEqual(entry.fields.year, '1999');
+    });
+
+    test('citations.latexToUnicode: accents, escapes, dashes, commands', () => {
+      assert.strictEqual(cite.latexToUnicode('{\\"o}\\"{u}\\\'e {\\\'E}\\`a \\^{o}\\~n \\c{c} \\v{s} \\H{o} \\u{a}'), 'öüé Éà ôñ ç š ő ă');
+      assert.strictEqual(cite.latexToUnicode('Tr{\\`\\^a}n Nguy{\\~\\^e}n \\~{\\^a}'), 'Trần Nguyễn ẫ');
+      assert.strictEqual(cite.latexToUnicode('Stra{\\ss}e \\o{} {\\aa} \\AE{} \\l{}\\\'{\\i}'), 'Straße ø å Æ łí');
+      assert.strictEqual(cite.latexToUnicode('R\\&D 50\\% \\$3 a\\_b \\#1'), 'R&D 50% $3 a_b #1');
+      assert.strictEqual(cite.latexToUnicode('1--2 a---b x~y \\emph{It} \\textbf{{Bold}}'), '1–2 a—b x y It Bold');
+      assert.strictEqual(cite.latexToUnicode('{The {GPU} Book}'), 'The GPU Book');
+    });
+
+    test('citations.parseNames: "and" lists, "Last, First", von, corporate names, others', () => {
+      const names = cite.parseNames('Smith, John Adam and Jane Doe and {World Health Organization} and van der Berg, Jan and {\\"O}zil, Mesut and others');
+      assert.deepStrictEqual(names.map(name => name.literal || `${name.von ? name.von + ' ' : ''}${name.family}|${name.given}`), [
+        'Smith|John Adam', 'Doe|Jane', 'World Health Organization', 'van der Berg|Jan', 'Özil|Mesut', 'others'
+      ]);
+      // "and" inside braces is part of a name.
+      assert.deepStrictEqual(cite.parseNames('{Barnes and Noble}').map(name => name.literal), ['Barnes and Noble']);
+      assert.strictEqual(cite.parseNames('Jean-Paul Sartre')[0].given, 'Jean-Paul');
+    });
+
+    test('citations.parseBibtex: a malformed entry is a warning with its line, the rest is read', () => {
+      const text = '@article{good1, title = {One}}\n@article{bad1, title = {Two\n\n@book{good2, title = {Three}}\n' +
+        '@misc{bad2 title = {x}}\n@misc{dup, title = {First}}\n@misc{dup, title = {Second}}\n' +
+        '@misc{macro, title = nosuchmacro}\n@article{last, title = {Open';
+      let result;
+      assert.doesNotThrow(() => { result = cite.parseBibtex(text, { file: 'refs.bib' }); });
+      const { entries, warnings } = result;
+      assert.ok(entries.has('good1') && entries.has('good2'), Array.from(entries.keys()).join());
+      assert.ok(!entries.has('bad1') && !entries.has('last'));
+      assert.strictEqual(entries.get('dup').fields.title, 'First');
+      assert.ok(warnings.some(warning => /^refs\.bib line 2: /.test(warning) && warning.includes('bad1')), warnings.join('\n'));
+      assert.ok(warnings.some(warning => /^refs\.bib line 5: /.test(warning)), warnings.join('\n'));
+      assert.ok(warnings.some(warning => warning.includes('dup') && /duplicate/i.test(warning)), warnings.join('\n'));
+      assert.ok(warnings.some(warning => warning.includes('nosuchmacro')), warnings.join('\n'));
+      assert.ok(warnings.some(warning => /^refs\.bib line 9: /.test(warning) && warning.includes('last')), warnings.join('\n'));
+      assert.doesNotThrow(() => cite.parseBibtex('@'));
+      assert.doesNotThrow(() => cite.parseBibtex('@article{'));
+      assert.doesNotThrow(() => cite.parseBibtex('@article{x, title = "unclosed'));
+    });
+
+    test('citations numeric: [@key], locators, several keys, in-text @key, numbers by first use', () => {
+      const { markdown, warnings } = run('# T\n\nA [@lee2018]. B [@smith2020, p. 12]. C [@smith2020; @who2019]. D @who2019 says. E [see @lee2018, ch. 2; @who2019].\n');
+      assert.deepStrictEqual(warnings, []);
+      const body = seen(markdown.split('\n')[2]);
+      assert.strictEqual(body, 'A [1]. B [2, p. 12]. C [2, 3]. D World Health Organization [3] says. E [see 1, ch. 2; 3].');
+      assert.ok(markdown.includes('<a href="#ref-lee2018">1</a>'), markdown);
+    });
+
+    test('citations author-date: (Smith, 2020), locators, suppress author, in-text', () => {
+      const front = '---\ncitation-style: author-date\n---\n';
+      const { markdown } = run(`${front}A [@smith2020]. B [@smith2020, p. 12]. C [@lee2018; @who2019]. ` +
+        'D @smith2020 shows. E @who2019 [p. 3] too. F [-@smith2020].\n');
+      const body = seen(markdown.split('\n')[3]);
+      assert.strictEqual(body,
+        'A (Smith & Doe, 2020). B (Smith & Doe, 2020, p. 12). C (Lee et al., 2018; World Health Organization, 2019). ' +
+        'D Smith and Doe (2020) shows. E World Health Organization (2019, p. 3) too. F (2020).');
+      // An option wins over the front matter.
+      assert.ok(seen(run(`${front}[@smith2020]\n`, { style: 'numeric' }).markdown).includes('[1]'));
+    });
+
+    test('citations: an unknown key stays as typed and is reported once', () => {
+      const { markdown, warnings } = run('# T\n\nA [@nope] and [@nope, p. 2]. B [@smith2020; @nope]. C @ghost.\n');
+      assert.deepStrictEqual(warnings, ['Citation key not found in the bibliography: nope']);
+      const body = seen(markdown.split('\n')[2]);
+      assert.strictEqual(body, 'A [@nope] and [@nope, p. 2]. B [1; @nope]. C @ghost.');
+    });
+
+    test('citations: code spans, code blocks, emails, links and @import are left alone', () => {
+      const source = [
+        '# T', '', 'Mail a@b.com or [me](mailto:me@x.org), see https://x.com/@smith2020 and `[@smith2020]`.',
+        '', '```', '[@smith2020] @smith2020', '```', '', '    [@smith2020] indented code', '',
+        '@import "other.md"', '', '[@smith2020](https://example.com) is a link.', ''
+      ].join('\n');
+      const { markdown, warnings } = run(source);
+      assert.deepStrictEqual(warnings, []);
+      assert.strictEqual(markdown, source);
+    });
+
+    test('citations: References at the end, at <div id="refs"></div> or ::: refs, by language', () => {
+      const { markdown } = run('# T\n\nText [@smith2020] and [@lee2018].\n');
+      assert.ok(/\n## References\n/.test(markdown), markdown);
+      const list = seen(markdown.slice(markdown.indexOf('## References')));
+      assert.ok(list.indexOf('[1] Smith') < list.indexOf('[2] Lee'), list);
+      assert.ok(!list.includes('Never Cited'));
+      assert.ok(markdown.includes('id="ref-smith2020"'));
+
+      const vi = run('---\nlang: vi\n---\n# T\n\n[@smith2020]\n').markdown;
+      assert.ok(vi.includes('## Tài liệu tham khảo'), vi);
+      const titled = run('---\nlang: vi\nreference-section-title: "Sources"\n---\n# T\n\n[@smith2020]\n').markdown;
+      assert.ok(titled.includes('## Sources') && !titled.includes('Tài liệu'), titled);
+
+      const placed = run('# T\n\n[@smith2020]\n\n<div id="refs"></div>\n\n## Appendix\n\nMore.\n').markdown;
+      assert.ok(placed.indexOf('## References') < placed.indexOf('## Appendix'), placed);
+      assert.ok(!placed.includes('<div id="refs"></div>'));
+      const fenced = run('# T\n\n[@smith2020]\n\n::: refs\n:::\n\n## Appendix\n').markdown;
+      assert.ok(fenced.indexOf('## References') < fenced.indexOf('## Appendix') && !fenced.includes(':::'), fenced);
+      const pandoc = run('# T\n\n[@smith2020]\n\n::: {#refs}\n:::\n\n## Appendix\n').markdown;
+      assert.ok(pandoc.indexOf('## References') < pandoc.indexOf('## Appendix') && !pandoc.includes(':::'), pandoc);
+      // A placeholder inside a code block is an example.
+      const example = run('# T\n\n[@smith2020]\n\n```\n<div id="refs"></div>\n```\n').markdown;
+      assert.ok(example.includes('```\n<div id="refs"></div>\n```') && example.trimEnd().endsWith('</div>'), example);
+      // Nothing cited: the placeholder is dropped, not printed.
+      assert.strictEqual(run('# T\n\nNo citations.\n\n::: refs\n:::\n').markdown, '# T\n\nNo citations.\n\n');
+      assert.strictEqual(run('# T\n\n<div id="refs"></div>\n').markdown, '# T\n\n');
+    });
+
+    test('citations: entries list authors, year, title, container, volume(issue), pages, DOI or URL', () => {
+      const numeric = run('[@smith2020] [@who2019] [@lee2018] [@evil]\n').markdown;
+      const entries = numeric.split('\n').filter(line => line.startsWith('<p class="csl-entry"')).map(seen);
+      assert.deepStrictEqual(entries, [
+        '[1] Smith, J. A., & Doe, J. (2020). A Study of Österreich & México. Journal of Applied Stuff, 12(3), 10–20. https://doi.org/10.1000/xyz123',
+        '[2] World Health Organization (2019). Global Report. WHO Press. https://who.int/report',
+        '[3] Lee, C., Kim, M.-J., Park, S., & Choi, H. (2018). Fast GPU Things. In Proceedings of Things, 1–5.',
+        '[4] <script>x</script> costs $5 and [^1] ==mark== (2001).'
+      ]);
+      assert.ok(numeric.includes('<em>Journal of Applied Stuff</em>'));
+      assert.ok(numeric.includes('<a href="https://doi.org/10.1000/xyz123">'));
+      assert.ok(numeric.includes('<a href="https://who.int/report">'));
+      assert.ok(!numeric.includes('javascript:') && !numeric.includes('<script>') && !numeric.includes('$5'));
+
+      const authorDate = run('---\ncitation-style: author-date\n---\n[@who2019] [@smith2020] [@lee2018]\n').markdown;
+      const sorted = authorDate.split('\n').filter(line => line.startsWith('<p class="csl-entry"')).map(seen);
+      assert.deepStrictEqual(sorted.map(entry => entry.split(' ')[0]), ['Lee,', 'Smith,', 'World']);
+    });
+
+    test('citations: without a bibliography nothing changes; author-date tells same-year works apart', () => {
+      assert.strictEqual(cite.applyCitations('# T\n\n[@x] @y\n', {}).markdown, '# T\n\n[@x] @y\n');
+      const twins = '@misc{a, author = {Ng, A.}, title = {One}, year = 2020}\n@misc{b, author = {Ng, A.}, title = {Two}, year = 2020}';
+      const { markdown } = cite.applyCitations('---\ncitation-style: author-date\n---\n[@b] [@a]\n', { bibtex: twins });
+      assert.ok(seen(markdown).includes('(Ng, 2020b) (Ng, 2020a)'), seen(markdown));
+    });
+
+    await asyncTest('citations (core): bibliography from the front matter, beside the .md; Word too', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-pdf-cite-'));
+      fs.mkdirSync(path.join(dir, 'refs'));
+      fs.writeFileSync(path.join(dir, 'refs', 'main.bib'), bib);
+      const input = path.join(dir, 'doc.md');
+      fs.writeFileSync(input, '---\nlang: en\nbibliography: refs/main.bib\n---\n# Doc\n\nAs shown [@smith2020; @missing].\n');
+      const html = await convertMarkdownToPdf(input, path.join(dir, 'doc.html'), { format: 'html' });
+      assert.deepStrictEqual(html.warnings, ['Citation key not found in the bibliography: missing']);
+      const page = fs.readFileSync(path.join(dir, 'doc.html'), 'utf8');
+      assert.ok(page.includes('<a href="#ref-smith2020">1</a>') && page.includes('id="ref-smith2020"'), page);
+      assert.ok(/<h2[^>]*>References<\/h2>/.test(page), 'References heading');
+      assert.ok(html.includedFiles.includes(path.join(dir, 'refs', 'main.bib')), 'watch mode follows the .bib');
+
+      const AdmZip = require('adm-zip');
+      await convertMarkdownToPdf(input, path.join(dir, 'doc.docx'), { format: 'docx' });
+      const xml = new AdmZip(path.join(dir, 'doc.docx')).readAsText('word/document.xml');
+      assert.ok(xml.includes('References') && xml.includes('Smith, J. A.') && !xml.includes('Global Report'), 'Word has the list');
+
+      // An option names the file (the CLI resolves --bibliography against the current folder).
+      fs.writeFileSync(input, '# Doc\n\n[@who2019]\n');
+      await convertMarkdownToPdf(input, path.join(dir, 'b.html'), { format: 'html', bibliography: path.join(dir, 'refs', 'main.bib') });
+      assert.ok(fs.readFileSync(path.join(dir, 'b.html'), 'utf8').includes('id="ref-who2019"'));
+
+      fs.writeFileSync(input, '---\nbibliography: nowhere.bib\n---\n# Doc\n');
+      await assert.rejects(
+        convertMarkdownToPdf(input, path.join(dir, 'c.html'), { format: 'html' }),
+        /Bibliography file not found: .*nowhere\.bib/
+      );
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    test('cli: --bibliography <file> and its warnings', () => {
+      const { spawnSync } = require('child_process');
+      const root = path.join(__dirname, '..');
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-pdf-cite-cli-'));
+      fs.writeFileSync(path.join(dir, 'refs.bib'), `${bib}\n@misc{broken, title = {x`);
+      fs.writeFileSync(path.join(dir, 'doc.md'), '---\nlang: en\n---\n# Doc\n\nSee [@lee2018] and [@nope].\n');
+      const out = path.join(dir, 'doc.html');
+      const cliArgs = [path.join(root, 'bin/cli.js'), 'doc.md', '--bibliography', 'refs.bib', '-f', 'html', '-o', out];
+      const result = spawnSync(process.execPath, cliArgs, { cwd: dir, encoding: 'utf8' });
+      assert.strictEqual(result.status, 0, result.stderr);
+      assert.ok(result.stderr.includes('Citation key not found in the bibliography: nope'), result.stderr);
+      assert.ok(/refs\.bib line \d+: /.test(result.stderr), result.stderr);
+      assert.ok(fs.readFileSync(out, 'utf8').includes('id="ref-lee2018"'));
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    await asyncTest('citations (e2e): the PDF has the numbered citations and the References list', async () => {
+      const { findBrowserExecutable } = require('../src/browser/renderer');
+      if (!findBrowserExecutable()) {
+        console.log('   (skipped: no Chrome, Edge or Chromium here)');
+        return;
+      }
+      const { pdfText } = require('./pdf-text');
+      const { spawnSync } = require('child_process');
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-pdf-cite-pdf-'));
+      try {
+        fs.writeFileSync(path.join(dir, 'refs.bib'), bib);
+        fs.writeFileSync(path.join(dir, 'paper.md'),
+          '---\nlang: en\nbibliography: refs.bib\n---\n# Paper\n\nFirst [@lee2018], then [@smith2020, p. 12].\n');
+        const out = path.join(dir, 'paper.pdf');
+        const cliArgs = [path.join(__dirname, '..', 'bin/cli.js'), 'paper.md', '-o', out];
+        const result = spawnSync(process.execPath, cliArgs, { cwd: dir, encoding: 'utf8' });
+        assert.strictEqual(result.status, 0, result.stderr);
+        // Compared without spaces or case: the PDF places words, and a theme may set capitals.
+        const text = pdfText(out).replace(/\s+/g, '').toLowerCase();
+        const expected = ['First[1],then[2,p.12].', 'References', '[1]Lee,C.,Kim,M.-J.', '[2]Smith,J.A.,&Doe,J.(2020).'];
+        for (const part of expected.map(item => item.toLowerCase())) {
+          assert.ok(text.includes(part), `${part} not in: ${text}`);
+        }
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test('extension: ships the same citations code, with a bibliography picker', () => {
+      const root = path.join(__dirname, '..');
+      assert.strictEqual(
+        fs.readFileSync(path.join(root, 'extension/lib/citations.js'), 'utf8'),
+        fs.readFileSync(path.join(root, 'src/core/citations.js'), 'utf8'),
+        'extension/lib/citations.js is out of date: run `npm run fetch:libs`'
+      );
+      const previewHtml = fs.readFileSync(path.join(root, 'extension/preview/preview.html'), 'utf8');
+      assert.ok(previewHtml.includes('<script src="../lib/citations.js"></script>'));
+      const preview = fs.readFileSync(path.join(root, 'extension/preview/preview.js'), 'utf8');
+      assert.ok(preview.includes('MdPdfCitations.applyCitations('));
+      const popupHtml = fs.readFileSync(path.join(root, 'extension/popup/popup.html'), 'utf8');
+      assert.ok(popupHtml.includes('id="bib-input"') && popupHtml.includes('accept=".bib"'));
+      const popup = fs.readFileSync(path.join(root, 'extension/popup/popup.js'), 'utf8');
+      assert.ok(popup.includes('pendingBibliography'));
+      const vm = require('vm');
+      const context = vm.createContext({});
+      vm.runInContext(fs.readFileSync(path.join(root, 'extension/lib/citations.js'), 'utf8'), context);
+      assert.ok(context.MdPdfCitations.applyCitations('[@who2019]\n', { bibtex: bib }).markdown.includes('id="ref-who2019"'));
+    });
+  }
+
   console.log(`\n\x1b[33mSummary:\x1b[0m ${passed}/${total} tests passed.`);
   if (passed !== total) {
     process.exit(1);

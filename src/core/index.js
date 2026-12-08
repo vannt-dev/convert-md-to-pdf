@@ -12,6 +12,7 @@ const { buildDocument, collectHeadings, collectMedia, mediaLookup } = require('.
 const { BrokenReferencesError, findBrokenReferences, htmlIds } = require('./references');
 const { createVaultResolver, forgetVaultFiles } = require('./vault');
 const { checkAccessibility } = require('./accessibility');
+const { applyBibliography } = require('./bibliography');
 
 const FORMATS = ['pdf', 'html', 'docx', 'epub'];
 
@@ -106,7 +107,9 @@ function obsidianEnabled(markdown, options = {}) {
  *   promise is rejected with a BrokenReferencesError that lists them in `problems`.
  *   `options.obsidian: false` reads Obsidian syntax as plain Markdown.
  *   `options.a11y` checks the source for what makes the output hard to use with a screen
- *   reader (see accessibility.js); the file is written all the same
+ *   reader (see accessibility.js); the file is written all the same.
+ *   `options.bibliography` names the BibTeX file(s) for `[@key]` citations (else the front matter's
+ *   `bibliography`, relative to the Markdown file); `options.citationStyle` is `numeric` or `author-date`
  * @returns {Promise<{ outputPath: string, htmlPath: string, pdfPath: string, includedFiles: string[], warnings: string[],
  *   accessibility?: Object[] }>}
  *   `outputPath` is the file that was asked for, whatever its format; `warnings` names what a
@@ -153,10 +156,12 @@ async function convertMarkdownToPdf(inputPath, outputPath, options = {}) {
     // Wikilinks and picture embeds are found beside the files of this output.
     options = { ...options, obsidian: true, vault: createVaultResolver(absInputPath, includedFiles) };
   }
-  // With `strict`, called with the ids of the output before anything is written.
+  // With `strict`, called with the ids of the output before anything is written. The Markdown as
+  // written is checked: the links of the citations lead to their own list.
+  const sourceMarkdown = markdownContent;
   const refuseBrokenReferences = async (ids, extra = {}) => {
     if (!options.strict) return;
-    const problems = await findBrokenReferences(markdownContent, { file: absInputPath, origins, ids, ...extra });
+    const problems = await findBrokenReferences(sourceMarkdown, { file: absInputPath, origins, ids, ...extra });
     if (problems.length) throw new BrokenReferencesError(absInputPath, problems);
   };
 
@@ -167,6 +172,12 @@ async function convertMarkdownToPdf(inputPath, outputPath, options = {}) {
     const cssFile = options.cssFile || frontMatter.cssFile || frontMatter.css;
     accessibility = { accessibility: checkAccessibility(markdownContent, { file: absInputPath, origins, cssFile }) };
   }
+
+  // Citations ([@key]) from the BibTeX file named by `options.bibliography` or the front matter's
+  // `bibliography` (beside the Markdown file); watch mode follows the file too.
+  const citations = applyBibliography(markdownContent, absInputPath, options);
+  markdownContent = citations.markdown;
+  includedFiles = [...includedFiles, ...citations.files];
 
   // Word and EPUB are written from the Markdown itself; the browser only draws the diagrams
   // and formulas, when there are any.
@@ -186,7 +197,7 @@ async function convertMarkdownToPdf(inputPath, outputPath, options = {}) {
       htmlPath: null,
       pdfPath: null,
       includedFiles,
-      warnings,
+      warnings: [...citations.warnings, ...warnings],
       ...accessibility
     };
   }
@@ -213,7 +224,7 @@ async function convertMarkdownToPdf(inputPath, outputPath, options = {}) {
       htmlPath: absOutputPath,
       pdfPath: null,
       includedFiles,
-      warnings: [],
+      warnings: citations.warnings,
       ...accessibility
     };
   }
@@ -240,7 +251,7 @@ async function convertMarkdownToPdf(inputPath, outputPath, options = {}) {
       htmlPath: tempHtmlPath,
       pdfPath: absOutputPath,
       includedFiles,
-      warnings: [],
+      warnings: citations.warnings,
       ...accessibility
     };
   } catch (error) {

@@ -138,6 +138,10 @@ body {
   max-width: 260px;
 }
 
+.bib-row {
+  margin-top: 8px;
+}
+
 .btn-clear {
   background: transparent;
   border: none;

@@ -7,7 +7,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnPrint = document.getElementById('btn-trigger-print');
   const themeStyleEl = document.getElementById('theme-style');
 
-  chrome.storage.local.get(['pendingMarkdown', 'pendingTitle', 'pendingOptions'], (data) => {
+  chrome.storage.local.get(['pendingMarkdown', 'pendingTitle', 'pendingOptions', 'pendingBibliography', 'pendingBibliographyName'], (data) => {
     if (!data.pendingMarkdown) {
       contentEl.innerHTML = '<p style="padding:20px; color:#64748b;">No pending document found. Please open from extension popup.</p>';
       return;
@@ -16,6 +16,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const markdownText = data.pendingMarkdown;
     const title = data.pendingTitle || 'Document';
     const options = data.pendingOptions || {};
+    // Citations ([@key]) from the .bib picked in the popup (lib/citations.js, as in the CLI): what is
+    // shown, printed and exported. The accessibility check reads the Markdown as written.
+    const documentMarkdown = citeDocument(markdownText, data.pendingBibliography, data.pendingBibliographyName);
 
     document.title = title;
 
@@ -24,24 +27,24 @@ document.addEventListener('DOMContentLoaded', () => {
     if (options.pageSize) pageSizeSelect.value = options.pageSize;
 
     // Apply theme CSS & render
-    renderDocument(markdownText, options);
+    renderDocument(documentMarkdown, options);
 
     // Event listeners
     themeSelect.addEventListener('change', () => {
       options.theme = themeSelect.value;
-      renderDocument(markdownText, options);
+      renderDocument(documentMarkdown, options);
     });
 
     if (fontSelect) {
       fontSelect.addEventListener('change', () => {
         options.font = fontSelect.value;
-        renderDocument(markdownText, options);
+        renderDocument(documentMarkdown, options);
       });
     }
 
     pageSizeSelect.addEventListener('change', () => {
       options.pageSize = pageSizeSelect.value;
-      renderDocument(markdownText, options);
+      renderDocument(documentMarkdown, options);
     });
 
     const btnDownloadHtml = document.getElementById('btn-download-html');
@@ -77,13 +80,13 @@ document.addEventListener('DOMContentLoaded', () => {
             katex: options.katex !== false && typeof katex !== 'undefined',
             obsidian: options.obsidian !== false
           };
-          const jobs = MdPdfDocx.mediaJobs(markdownText, exportOptions);
+          const jobs = MdPdfDocx.mediaJobs(documentMarkdown, exportOptions);
           const drawn = await MdPdfMedia.renderMedia(jobs, {
             mermaid: typeof mermaid !== 'undefined' ? mermaid : null,
             markmap: typeof markmap !== 'undefined' ? markmap : null,
             katex: typeof katex !== 'undefined' ? katex : null
           });
-          const bytes = await MdPdfDocx.exportDocx(markdownText, {
+          const bytes = await MdPdfDocx.exportDocx(documentMarkdown, {
             ...exportOptions,
             media: MdPdfDocx.mediaLookup(jobs, drawn),
             readImage: (src) => images.get(src) || images.get(encodeURI(src).replace(/%25/g, '%')) || null
@@ -119,6 +122,37 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     }
   });
+
+  // The Markdown with its citations, from the BibTeX text picked in the popup. Problems are listed
+  // above the document; a document that names a .bib nobody picked says so.
+  function citeDocument(markdown, bibtex, bibName) {
+    if (typeof MdPdfCitations === 'undefined') return markdown;
+    let notes = [];
+    let result = markdown;
+    if (bibtex) {
+      const cited = MdPdfCitations.applyCitations(markdown, { bibtex, file: bibName || 'bibliography' });
+      result = cited.markdown;
+      notes = cited.warnings;
+    } else {
+      const named = MdPdfCitations.citationSettings(markdown).bibliography;
+      if (named.length) {
+        notes = [`This document names ${named.join(', ')} as its bibliography: pick that file under "Bibliography" in the popup to number its citations.`];
+      }
+    }
+    if (notes.length) {
+      document.getElementById('cite-summary').textContent = `📚 Citations: ${notes.length} note${notes.length === 1 ? '' : 's'}`;
+      document.getElementById('cite-list').replaceChildren(...notes.map((note) => {
+        const item = document.createElement('li');
+        item.textContent = note;
+        return item;
+      }));
+      document.getElementById('cite-panel').hidden = false;
+      document.getElementById('btn-cite-close').addEventListener('click', () => {
+        document.getElementById('cite-panel').hidden = true;
+      });
+    }
+    return result;
+  }
 
   function showA11yFindings(findings) {
     const panel = document.getElementById('a11y-panel');
@@ -648,13 +682,15 @@ document.addEventListener('DOMContentLoaded', () => {
       .hljs-strong { font-weight: 700; }
     `;
 
-    // Keep in sync with the footnote and Obsidian rules in src/core/templates.js.
+    // Keep in sync with the footnote, citation and Obsidian rules in src/core/templates.js.
     const footnoteCss = `
       .footnote-ref { font-size: 0.75em; line-height: 0; }
       .footnote-ref a, .footnote-backref { text-decoration: none; }
       .footnotes { margin-top: 28px; padding-top: 10px; border-top: 1px solid currentColor; font-size: 0.85em; break-inside: avoid-page; }
       .footnotes ol { margin: 0; padding-left: 1.6em; }
       .footnotes li { margin: 3px 0; }
+      .citation a { text-decoration: none; }
+      .references .csl-entry { margin: 0 0 0.6em; padding-left: 2em; text-indent: -2em; break-inside: avoid; }
       mark { background: #fff3a3; color: #1f2328; padding: 0 0.15em; border-radius: 2px; }
       .wikilink-unresolved { opacity: 0.65; border-bottom: 1px dashed currentColor; }
     `;

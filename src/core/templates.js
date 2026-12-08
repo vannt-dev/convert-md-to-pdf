@@ -147,6 +147,10 @@ function getHtmlTemplate({ title, author = '', language = 'en', bodyHtml, option
     .footnotes ol { margin: 0; padding-left: 1.6em; }
     .footnotes li { margin: 3px 0; }
 
+    /* Citations and their References list (citations.js) */
+    .citation a { text-decoration: none; }
+    .references .csl-entry { margin: 0 0 0.6em; padding-left: 2em; text-indent: -2em; break-inside: avoid; }
+
     /* Obsidian syntax (obsidian.js); the text colour is set so it reads on the dark themes too */
     mark { background: #fff3a3; color: #1f2328; padding: 0 0.15em; border-radius: 2px; }
     .wikilink-unresolved { opacity: 0.65; border-bottom: 1px dashed currentColor; }
