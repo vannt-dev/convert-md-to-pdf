@@ -26,10 +26,18 @@ document.addEventListener('DOMContentLoaded', () => {
   const headerInput = document.getElementById('header-input');
   const footerInput = document.getElementById('footer-input');
   const btnConvert = document.getElementById('btn-convert');
+  const btnBib = document.getElementById('btn-bib');
+  const bibInput = document.getElementById('bib-input');
+  const bibInfo = document.getElementById('bib-info');
+  const bibName = document.getElementById('bib-name');
+  const btnClearBib = document.getElementById('btn-clear-bib');
 
   let loadedFileContent = null;
   let loadedFileName = 'Document';
   let saveDraftTimeout = null;
+  // The BibTeX file of the citations: picked here, or dropped together with the .md.
+  let loadedBibliography = null;
+  let loadedBibliographyName = '';
 
   // Load saved preferences & draft
   chrome.storage.sync.get(['theme', 'font', 'pageSize', 'toc', 'cover', 'mermaid', 'markmap', 'katex', 'obsidian', 'customCss', 'pageNumbers', 'header', 'footer'], (items) => {
@@ -114,8 +122,38 @@ document.addEventListener('DOMContentLoaded', () => {
     dropZone.style.display = 'block';
   });
 
-  function handleFiles(files) {
-    if (!files || files.length === 0) return;
+  // Bibliography picker
+  btnBib.addEventListener('click', () => bibInput.click());
+  bibInput.addEventListener('change', (e) => {
+    if (e.target.files.length > 0) loadBibliography(e.target.files[0]);
+  });
+  btnClearBib.addEventListener('click', () => {
+    loadedBibliography = null;
+    loadedBibliographyName = '';
+    bibInput.value = '';
+    bibInfo.style.display = 'none';
+    btnBib.style.display = 'block';
+  });
+
+  function loadBibliography(file) {
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      loadedBibliography = event.target.result;
+      loadedBibliographyName = file.name;
+      bibName.textContent = `📚 ${file.name}`;
+      btnBib.style.display = 'none';
+      bibInfo.style.display = 'flex';
+    };
+    reader.readAsText(file);
+  }
+
+  function handleFiles(selected) {
+    if (!selected || selected.length === 0) return;
+    // A .bib dropped or picked with the Markdown is its bibliography.
+    const bib = Array.from(selected).find((file) => /\.bib$/i.test(file.name));
+    if (bib) loadBibliography(bib);
+    const files = Array.from(selected).filter((file) => !/\.bib$/i.test(file.name));
+    if (files.length === 0) return;
 
     if (files.length === 1) {
       const file = files[0];
@@ -192,7 +230,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <button class="btn-clear" title="Re-open preview">▶</button>
       `;
       div.addEventListener('click', () => {
-        openPreview(item.markdown, item.title, item.options);
+        openPreview(item.markdown, item.title, item.options, item.bibliography || null, item.bibliographyName || '');
       });
       historyList.appendChild(div);
     });
@@ -257,17 +295,22 @@ document.addEventListener('DOMContentLoaded', () => {
       title,
       markdown: markdownText,
       options: conversionOptions,
+      bibliography: loadedBibliography,
+      bibliographyName: loadedBibliographyName,
       timestamp: Date.now()
     });
 
-    openPreview(markdownText, title, conversionOptions);
+    openPreview(markdownText, title, conversionOptions, loadedBibliography, loadedBibliographyName);
   });
 
-  function openPreview(markdown, title, options) {
+  // The bibliography goes to storage.local with the Markdown, never to the synced preferences.
+  function openPreview(markdown, title, options, bibliography, bibliographyName) {
     chrome.storage.local.set({
       pendingMarkdown: markdown,
       pendingTitle: title,
-      pendingOptions: options
+      pendingOptions: options,
+      pendingBibliography: bibliography || '',
+      pendingBibliographyName: bibliographyName || ''
     }, () => {
       chrome.tabs.create({
         url: chrome.runtime.getURL('preview/preview.html')

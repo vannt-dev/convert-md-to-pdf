@@ -39,11 +39,12 @@ const CONFIG_KEYS = {
   obsidian: BOOLEAN,
   outline: BOOLEAN,
   strict: BOOLEAN,
+  bibliography: STRING,
   browser: STRING
 };
 
 /** Paths in the file are relative to the file's folder. */
-const PATH_KEYS = ['output', 'css', 'browser'];
+const PATH_KEYS = ['output', 'css', 'browser', 'bibliography'];
 
 /** The front matter keys that set the same thing as an option, where the names differ. */
 const FRONT_MATTER_KEYS = {

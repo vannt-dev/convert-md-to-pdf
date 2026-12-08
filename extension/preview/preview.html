@@ -15,6 +15,7 @@
   <script src="../lib/math.js"></script>
   <script src="../lib/marked.min.js"></script>
   <script src="../lib/footnotes.js"></script>
+  <script src="../lib/citations.js"></script>
   <script src="../lib/obsidian.js"></script>
   <script src="../lib/docx-export.js"></script>
   <script src="../lib/pagemarks.js"></script>
@@ -256,6 +257,15 @@
       <button id="btn-a11y-close" class="btn-secondary-action" type="button">Close</button>
     </div>
     <ul id="a11y-list"></ul>
+  </div>
+
+  <!-- Citations: what could not be read in the bibliography (hidden on print) -->
+  <div id="cite-panel" class="a11y-panel" role="region" aria-label="Citations" hidden>
+    <div class="a11y-head">
+      <strong id="cite-summary"></strong>
+      <button id="btn-cite-close" class="btn-secondary-action" type="button">Close</button>
+    </div>
+    <ul id="cite-list"></ul>
   </div>
 
   <!-- Document Output -->

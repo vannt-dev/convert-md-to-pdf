@@ -58,6 +58,19 @@ anything else is not published by vannt-dev.
 - 🌈 **Syntax Highlighting**: Fenced code blocks that name a language (` ```js `, ` ```python `, ` ```diff `, …) are coloured at build time with highlight.js — no CDN, so it also works offline and in static HTML export. Colours follow the theme's code block background. Works in the CLI and in the extension preview.
 - 📐 **LaTeX Math Support**: `$...$` in the text and `$$...$$` blocks are drawn with KaTeX. Prices stay text: no space just inside the dollars and no digit right after the closing one (`$5 and $10` is not math). Code blocks are left alone. The extension ships KaTeX and its fonts, so math works offline there.
 - 📝 **Footnotes**: `text[^1]` with `[^1]: the note` anywhere in the file. Notes are numbered in the order they are first referenced, gathered at the end of the document, and linked both ways. Works in the CLI and in the extension preview.
+- 📚 **Citations from a BibTeX file (CLI and extension)**: name a `.bib` file in the front matter (`bibliography: refs.bib`, relative to the `.md` file; also `[a.bib, b.bib]`) or with `--bibliography refs.bib` (relative to the current folder), then cite in the text as Pandoc does:
+
+  | You write | Numeric (default) | `citation-style: author-date` |
+  | :--- | :--- | :--- |
+  | `[@smith2020]` | [1] | (Smith & Doe, 2020) |
+  | `[@smith2020, p. 12]` | [1, p. 12] | (Smith & Doe, 2020, p. 12) |
+  | `[@smith2020; @lee2018]` | [1, 2] | (Smith & Doe, 2020; Lee et al., 2018) |
+  | `[see @lee2018, ch. 2]` | [see 2, ch. 2] | (see Lee et al., 2018, ch. 2) |
+  | `@smith2020` in a sentence | Smith and Doe [1] | Smith and Doe (2020) |
+  | `@smith2020 [p. 3]` | Smith and Doe [1, p. 3] | Smith and Doe (2020, p. 3) |
+  | `[-@smith2020]` | [1] | (2020) |
+
+  Each citation links to its entry in a **References** list added at the end of the document, or where a line `<div id="refs"></div>` or `::: refs` / `:::` stands. The list holds only the works cited: numbered in the order they are first cited, or by author name in author-date style (two works with the same names and year become 2020a and 2020b). Each entry gives the authors, year, title, journal or book title (in italics), volume(issue), pages, publisher, and the DOI or web address as a link. The heading follows `lang` ("References", "Tài liệu tham khảo" for `lang: vi`); `reference-section-title: Sources` in the front matter sets another. A key the bibliography lacks stays as typed and is named once in a warning; a bare `@name` that is no key (a handle, `@import`) is left alone. Code spans, code blocks and e-mail addresses (`a@b.com`) are never read as citations. The BibTeX reader handles braces and quotes, `@string` abbreviations and `#` joins, month names, `and`-separated author lists (`Last, First`, `First Last`, `van der Berg, Jan`, `{World Health Organization}` for an organisation) and LaTeX accents and escapes (`{\"o}` → ö, `\'{e}` → é, `\&` → &, `--` → –); an entry it cannot read is skipped with a warning naming its line. It is a simple, fixed format, not a CSL processor: no `.csl` style files. PDF, HTML, Word and EPUB; watch mode follows the `.bib` file. In the extension, pick the file with **📚 Bibliography (.bib)** in the popup, or drop it together with the `.md` (the extension cannot open files beside the Markdown on its own); the preview lists what it could not read.
 - 📘 **Word & EPUB Export (CLI; Word also in the extension)**: `-f docx` writes a Word document and `-f epub` an EPUB 3 e-book, straight from the Markdown. Headings, lists (nested, numbered from any start, task lists), tables with their alignment, code blocks, quotes, footnotes, links and local images become the real thing in each format — Word styles you can restyle, a chapter per top-level heading and a navigation menu in the EPUB. `--toc`, `--cover`, page size, orientation and margins apply to Word; `--toc` and `--cover` to EPUB. Mermaid diagrams and mind maps become PNG pictures (drawn at twice their size for print, shrunk to fit the page, with the diagram's source as their alternative text), and formulas become equations: native Word equations you can edit, and MathML in the EPUB. They are drawn by the same headless Chrome, Edge or Chromium as the PDF, which loads Mermaid, markmap and KaTeX from cdn.jsdelivr.net, as for the PDF; a document without diagrams, mind maps or formulas starts no browser. When there is no browser or no network, or Mermaid cannot read a diagram, the run still succeeds: a warning names what is kept as its source (a diagram or mind map as code, a formula as typed). `--no-mermaid`, `--no-markmap` and `--no-katex` keep them as source on purpose. Themes and custom CSS are for PDF and HTML only. An image on the web is not downloaded — it is named in Word and becomes a link in the EPUB — and a link to a neighbouring file keeps its text only.
 - 🔖 **PDF Bookmarks (CLI)**: The PDF gets an outline (bookmarks) built from its headings, nested by level, so a PDF viewer's sidebar can jump to any section. On by default; `--no-outline` or `outline: false` in the front matter leaves it out. The extension prints through the browser's print dialog, which does not add bookmarks.
 - 📎 **File Includes (CLI)**: A line that holds only `@import "chapters/intro.md"` is replaced by that file, relative to the file the line is in. A Markdown file is inserted as Markdown (without its front matter) and may import further files; any other file — `@import "src/app.js"` — is inserted as a code block labelled with its extension. Lines inside a code block are left alone, a missing file or files that import each other stop the conversion with the file and line, and watch mode follows the imported files. `--no-include` turns it off.
@@ -141,6 +154,9 @@ npx md-pdf-studio book.md -f epub -o book.epub
 # Markdown from stdin ("-"): the output file must be named with -o
 cat notes.md | npx md-pdf-studio - -o notes.pdf
 
+# Citations: [@key] in the text, the works cited listed as References (or bibliography: refs.bib in the front matter)
+npx md-pdf-studio paper.md --bibliography refs.bib
+
 # List accessibility problems; with =strict the run fails (exit code 1) when there are any
 npx md-pdf-studio report.md --a11y
 npx md-pdf-studio docs/ -o dist/ --a11y=strict
@@ -195,6 +211,7 @@ toc: true
 | `--no-obsidian` | | Read Obsidian syntax (`==highlight==`, `[[wikilinks]]`, `![[embeds]]`, callouts) as plain Markdown | `false` |
 | `--no-outline` | | Leave out the PDF bookmarks (outline) made from the headings | `false` |
 | `--strict` | | Fail, writing nothing, when a picture, a linked local file, an `#anchor` or a footnote is missing | `false` |
+| `--bibliography <file>` | | BibTeX file for `[@key]` citations; a References list of the works cited is added (relative to the current folder) | front matter `bibliography` |
 | `--a11y [strict]` | | List what makes the output hard to use with a screen reader (alt text, heading order, title, language, link text, table headers, CSS contrast); `--a11y=strict` also exits 1 when anything is found | off |
 | `-b, --browser <path>` | | Chrome, Edge or Chromium executable to print the PDF with | Found automatically |
 | `--config <path>` | | Project config file to read (see below) | `.mdpdfrc` or `.mdpdfrc.json`, if found |
@@ -216,7 +233,7 @@ A repo can keep its build settings in a `.mdpdfrc` (or `.mdpdfrc.json`) file, so
 }
 ```
 
-Keys: `output`, `format`, `theme`, `font`, `cover`, `pageSize`, `landscape`, `margin`, `toc`, `pageNumbers`, `header`, `footer`, `watermark`, `css`, `keepHtml`, `mermaid`, `markmap`, `katex`, `highlight`, `include`, `obsidian`, `outline`, `strict`, `browser`. Paths (`output`, `css`, `browser`) are relative to the config file's folder.
+Keys: `output`, `format`, `theme`, `font`, `cover`, `pageSize`, `landscape`, `margin`, `toc`, `pageNumbers`, `header`, `footer`, `watermark`, `css`, `keepHtml`, `mermaid`, `markmap`, `katex`, `highlight`, `include`, `obsidian`, `outline`, `strict`, `bibliography`, `browser`. Paths (`output`, `css`, `bibliography`, `browser`) are relative to the config file's folder.
 
 - **Where it is found:** in the current folder, else in the nearest parent folder, stopping at the repository root (the folder that holds `.git`). In one folder `.mdpdfrc` is used before `.mdpdfrc.json`. `--config <path>` reads another file instead; `--no-config` reads none.
 - **Which setting wins:** command-line flags, then the file's front matter, then `.mdpdfrc`, then the built-in defaults. So `.mdpdfrc` sets the repo's defaults, one document can change them in its front matter, and a flag changes them for one run.
@@ -252,6 +269,10 @@ footer: "Engineering Team"
 pageNumbers: full
 # faint diagonal text on every page
 watermark: DRAFT
+# citations: the BibTeX file (relative to this file), numeric or author-date, the list's heading
+bibliography: refs.bib
+citation-style: numeric
+reference-section-title: References
 ---
 # Document Executive Summary
 ...

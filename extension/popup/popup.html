@@ -29,8 +29,8 @@
       <div class="drop-zone" id="drop-zone">
         <span class="drop-icon">📥</span>
         <p class="drop-text">Drag & drop <strong>.md</strong> file here</p>
-        <span class="drop-sub">or click to browse</span>
-        <input type="file" id="file-input" accept=".md,.markdown,.txt" multiple style="display:none">
+        <span class="drop-sub">or click to browse (add its .bib for citations)</span>
+        <input type="file" id="file-input" accept=".md,.markdown,.txt,.bib" multiple style="display:none">
       </div>
       <div class="file-info" id="file-info" style="display:none">
         <span class="file-name" id="file-name">filename.md</span>
@@ -56,6 +56,16 @@
     <div class="tab-content" id="tab-history">
       <div class="history-list" id="history-list">
         <p class="history-empty">No recent conversions found.</p>
+      </div>
+    </div>
+
+    <!-- Bibliography: the BibTeX file of the [@key] citations (the popup cannot open files beside the .md) -->
+    <div class="bib-row">
+      <button class="btn-secondary" id="btn-bib" type="button" title="BibTeX file for [@key] citations: a References list is added">📚 Bibliography (.bib)</button>
+      <input type="file" id="bib-input" accept=".bib" style="display:none">
+      <div class="file-info" id="bib-info" style="display:none">
+        <span class="file-name" id="bib-name">refs.bib</span>
+        <button class="btn-clear" id="btn-clear-bib" title="Remove the bibliography">✕</button>
       </div>
     </div>
 
