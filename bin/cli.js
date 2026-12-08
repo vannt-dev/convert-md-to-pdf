@@ -50,7 +50,7 @@ program
   .option('--no-obsidian', 'Read Obsidian syntax (==highlight==, [[wikilinks]], ![[embeds]], callouts) as plain Markdown')
   .option('--no-outline', 'Leave out the PDF bookmarks (outline) made from the headings')
   .option('--strict', 'Fail, writing nothing, when a picture, a linked local file, an #anchor or a footnote is missing', false)
-  .option('--a11y [mode]', 'Report what makes the output hard to use with a screen reader (alt text, heading order, title, link text, table headers, CSS contrast); --a11y=strict also exits 1 when anything is found')
+  .option('--a11y [mode]', 'Report what makes the output hard to use with a screen reader (alt text, heading order, title, language, link text, table headers, CSS contrast); --a11y=strict also exits 1 when anything is found')
   .option('-b, --browser <path>', 'Custom Chrome/Edge executable path')
   .option('--config <path>', 'Project config file (default: .mdpdfrc or .mdpdfrc.json here or in a parent)')
   .option('--no-config', 'Do not read a project config file')

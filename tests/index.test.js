@@ -2150,9 +2150,9 @@ Text`, { toc: true });
       ].join('\n');
       assert.deepStrictEqual(
         a11yApi.checkMarkdown(nested, { marked: markedLib }).map(finding => `${finding.line} ${finding.rule}`),
-        ['10 image-alt']
+        ['1 document-lang', '10 image-alt']
       );
-      const [finding] = a11yApi.checkMarkdown('# T\n\n![](a.png)\n', { marked: markedLib });
+      const [finding] = a11yApi.checkMarkdown('---\nlang: en\n---\n# T\n\n![](a.png)\n', { marked: markedLib });
       assert.strictEqual(finding.rule, 'image-alt');
       assert.ok(finding.message.includes('a.png'));
       assert.ok(finding.hint.length > 0);
@@ -2176,6 +2176,19 @@ Text`, { toc: true });
       assert.deepStrictEqual(a11yLines('Title\n=====\n', 'document-title'), []);
       assert.deepStrictEqual(a11yLines('---\ntitle: "Report"\n---\n## Part\n', 'document-title'), []);
       assert.deepStrictEqual(a11yLines('---\r\ntitle: Report\r\n---\r\n## Part\r\n', 'document-title'), []);
+    });
+
+    test('a11y document-lang: no language in the front matter, so the PDF says English', () => {
+      assert.deepStrictEqual(a11yLines('# T\n\ntext\n', 'document-lang'), [1]);
+      assert.deepStrictEqual(a11yLines('---\ntitle: T\n---\ntext\n', 'document-lang'), [1]);
+      assert.deepStrictEqual(a11yLines('---\nlang: ""\n---\n# T\n', 'document-lang'), [1]);
+      assert.deepStrictEqual(a11yLines('---\nlang: vi\n---\n# T\n', 'document-lang'), []);
+      assert.deepStrictEqual(a11yLines('---\nlanguage: "de-DE"\n---\n# T\n', 'document-lang'), []);
+      assert.deepStrictEqual(a11yLines('---\r\nlang: en\r\n---\r\n# T\r\n', 'document-lang'), []);
+      const [finding] = a11yApi.checkMarkdown('# T\n', { marked: markedLib });
+      assert.strictEqual(finding.rule, 'document-lang');
+      assert.ok(finding.message.includes('"en"'), finding.message);
+      assert.ok(finding.hint.includes('lang: vi'), finding.hint);
     });
 
     test('a11y link-text: bare URLs, "click here" and empty links are reported', () => {
@@ -2248,18 +2261,23 @@ Text`, { toc: true });
       const findings = checkAccessibility(content, { file: main, origins, cssFile: path.join(dir, 'style.css') });
       assert.deepStrictEqual(
         findings.map(finding => [path.basename(finding.file), finding.line, finding.rule]),
-        [['part.md', 3, 'image-alt'], ['main.md', 5, 'link-text'], ['style.css', 2, 'text-contrast']]
+        [
+          ['main.md', 1, 'document-lang'],
+          ['part.md', 3, 'image-alt'],
+          ['main.md', 5, 'link-text'],
+          ['style.css', 2, 'text-contrast']
+        ]
       );
-      const line = formatA11yFinding(findings[0]);
+      const line = formatA11yFinding(findings[1]);
       assert.ok(line.startsWith(`${path.join(dir, 'part.md')}:3: [image-alt] `), line);
       assert.ok(line.includes('Fix: '), line);
-      assert.deepStrictEqual(checkAccessibility('# Fine\n\nText.\n', { file: main }), []);
+      assert.deepStrictEqual(checkAccessibility('---\nlang: en\n---\n# Fine\n\nText.\n', { file: main }), []);
     });
 
     await asyncTest('a11y (core): convertMarkdownToPdf returns the findings only when asked', async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-pdf-a11y-core-'));
       const input = path.join(dir, 'doc.md');
-      fs.writeFileSync(input, '# Doc\n\n### Skipped\n');
+      fs.writeFileSync(input, '---\nlang: en\n---\n# Doc\n\n### Skipped\n');
       const asked = await convertMarkdownToPdf(input, path.join(dir, 'doc.html'), { format: 'html', a11y: true });
       assert.deepStrictEqual(asked.accessibility.map(finding => finding.rule), ['heading-order']);
       assert.ok(fs.existsSync(path.join(dir, 'doc.html')));
@@ -2280,14 +2298,14 @@ Text`, { toc: true });
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-pdf-a11y-cli-'));
       const bad = path.join(dir, 'bad.md');
       const good = path.join(dir, 'good.md');
-      fs.writeFileSync(bad, '# Bad\n\n![](pic.png)\n');
-      fs.writeFileSync(good, '# Good\n\n![A chart of sales](pic.png)\n');
+      fs.writeFileSync(bad, '---\nlang: en\n---\n# Bad\n\n![](pic.png)\n');
+      fs.writeFileSync(good, '---\nlang: vi\n---\n# Good\n\n![A chart of sales](pic.png)\n');
       const cli = (...args) => spawnSync(process.execPath, ['bin/cli.js', ...args], { cwd: root, encoding: 'utf8' });
       const out = path.join(dir, 'out.html');
 
       const report = cli(bad, '--a11y', '-f', 'html', '-o', out);
       assert.strictEqual(report.status, 0, report.stderr);
-      assert.ok(report.stderr.includes(`${bad}:3: [image-alt]`), report.stderr);
+      assert.ok(report.stderr.includes(`${bad}:6: [image-alt]`), report.stderr);
 
       fs.rmSync(out, { force: true });
       const strict = cli(bad, '--a11y=strict', '-f', 'html', '-o', out);
@@ -2329,7 +2347,7 @@ Text`, { toc: true });
       vm.runInContext(fs.readFileSync(path.join(root, 'extension/lib/a11y.js'), 'utf8'), context);
       assert.deepStrictEqual(
         Array.from(context.MdPdfA11y.checkMarkdown('# T\n\n![](x.png)\n', { marked: markedLib }), finding => finding.rule),
-        ['image-alt']
+        ['document-lang', 'image-alt']
       );
     });
   }

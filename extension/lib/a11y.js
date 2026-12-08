@@ -2,7 +2,7 @@
 /**
  * Accessibility check (`--a11y`): what in the Markdown source makes the PDF hard to use with a
  * screen reader. Pictures without alt text, headings that skip a level, a document without a
- * title, links whose text is a bare address or "click here", tables without a header row, and
+ * title or a language, links whose text is a bare address or "click here", tables without a header row, and
  * text whose colour is too close to its background in the custom CSS.
  *
  * Needs nothing from Node: the same file is shipped in the extension as extension/lib/a11y.js
@@ -80,6 +80,9 @@
     const source = String(markdown || '').replace(/\r\n?/g, '\n');
     const frontMatter = FRONT_MATTER.exec(source);
     const title = frontMatter ? frontMatterValue(frontMatter[1], 'title') : '';
+    const language = frontMatter
+      ? frontMatterValue(frontMatter[1], 'lang') || frontMatterValue(frontMatter[1], 'language')
+      : '';
     // The front matter and footnote definitions are blanked out, so that offsets stay those of
     // the source and `[^1]: note` is not read as a link definition.
     const text = (frontMatter ? blank(frontMatter[0]) : '') +
@@ -181,6 +184,15 @@
         0,
         'Document has no title: no "title" in the front matter and no level-1 heading',
         'Start with a "# Title" heading or add "title: ..." to the front matter'
+      );
+    }
+    // The converter reads the language from `lang` or `language`; without one the PDF says "en".
+    if (!language) {
+      report(
+        'document-lang',
+        0,
+        'Document declares no language: the PDF says "en", so a screen reader may read it with an English voice',
+        'Add "lang: vi" (or your language) to the front matter'
       );
     }
 
