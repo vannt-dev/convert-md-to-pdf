@@ -19,39 +19,48 @@ document.addEventListener('DOMContentLoaded', () => {
     // Citations ([@key]) from the .bib picked in the popup (lib/citations.js, as in the CLI): what is
     // shown, printed and exported. The accessibility check reads the Markdown as written.
     const documentMarkdown = citeDocument(markdownText, data.pendingBibliography, data.pendingBibliographyName);
+    // The front matter sets the document up and is not shown (lib/frontmatter.js, as in the CLI):
+    // its title (else the file's name) and its language (else en) go to the page, and so to the
+    // printed PDF and the HTML download. The Word export reads it from the Markdown itself.
+    const frontMatter = typeof MdPdfFrontMatter !== 'undefined'
+      ? MdPdfFrontMatter.parseFrontMatter(documentMarkdown)
+      : { data: {}, content: documentMarkdown };
+    const bodyMarkdown = frontMatter.content;
+    const language = String(frontMatter.data.lang || frontMatter.data.language || 'en');
 
-    document.title = title;
+    document.title = String(frontMatter.data.title || title);
+    document.documentElement.lang = language;
 
     if (options.theme) themeSelect.value = options.theme;
     if (options.font && fontSelect) fontSelect.value = options.font;
     if (options.pageSize) pageSizeSelect.value = options.pageSize;
 
     // Apply theme CSS & render
-    renderDocument(documentMarkdown, options);
+    renderDocument(bodyMarkdown, options);
 
     // Event listeners
     themeSelect.addEventListener('change', () => {
       options.theme = themeSelect.value;
-      renderDocument(documentMarkdown, options);
+      renderDocument(bodyMarkdown, options);
     });
 
     if (fontSelect) {
       fontSelect.addEventListener('change', () => {
         options.font = fontSelect.value;
-        renderDocument(documentMarkdown, options);
+        renderDocument(bodyMarkdown, options);
       });
     }
 
     pageSizeSelect.addEventListener('change', () => {
       options.pageSize = pageSizeSelect.value;
-      renderDocument(documentMarkdown, options);
+      renderDocument(bodyMarkdown, options);
     });
 
     const btnDownloadHtml = document.getElementById('btn-download-html');
     if (btnDownloadHtml) {
       btnDownloadHtml.addEventListener('click', () => {
-        const fullHtml = '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="UTF-8">\n<title>' + 
-          escapeHtml(title) + '</title>\n<style>\n' + 
+        const fullHtml = '<!DOCTYPE html>\n<html lang="' + escapeHtml(language) + '">\n<head>\n<meta charset="UTF-8">\n<title>' +
+          escapeHtml(document.title) + '</title>\n<style>\n' +
           themeStyleEl.textContent + 
           '\n</style>\n</head>\n<body>\n' + 
           contentEl.innerHTML + 

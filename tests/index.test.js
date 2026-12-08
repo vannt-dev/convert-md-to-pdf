@@ -2619,6 +2619,62 @@ Text`, { toc: true });
       vm.runInContext(fs.readFileSync(path.join(root, 'extension/lib/citations.js'), 'utf8'), context);
       assert.ok(context.MdPdfCitations.applyCitations('[@who2019]\n', { bibtex: bib }).markdown.includes('id="ref-who2019"'));
     });
+
+    // The extension preview, run with stand-ins for the page: the front matter sets things, it is not shown.
+    test('extension preview: the front matter is not printed; its lang, title and citation-style apply', () => {
+      const root = path.join(__dirname, '..');
+      const vm = require('vm');
+      assert.strictEqual(
+        fs.readFileSync(path.join(root, 'extension/lib/frontmatter.js'), 'utf8'),
+        fs.readFileSync(path.join(root, 'src/core/frontmatter.js'), 'utf8'),
+        'extension/lib/frontmatter.js is out of date: run `npm run fetch:libs`'
+      );
+      const previewHtml = fs.readFileSync(path.join(root, 'extension/preview/preview.html'), 'utf8');
+      assert.ok(previewHtml.includes('<script src="../lib/frontmatter.js"></script>'));
+
+      const preview = (markdown, extra = {}) => {
+        const elements = new Map();
+        const element = (id) => {
+          if (!elements.has(id)) {
+            elements.set(id, {
+              value: '', textContent: '', innerHTML: '', hidden: true, disabled: false, style: {},
+              addEventListener() {}, replaceChildren() {}, append() {}, querySelectorAll: () => []
+            });
+          }
+          return elements.get(id);
+        };
+        let ready = null;
+        const page = {
+          title: '',
+          documentElement: { lang: 'vi' },
+          addEventListener: (event, listener) => { ready = listener; },
+          getElementById: element,
+          createElement: () => element(Symbol('element')),
+          body: { appendChild() {}, removeChild() {} }
+        };
+        const stored = { pendingMarkdown: markdown, pendingTitle: 'paper', pendingOptions: { theme: 'modern' }, ...extra };
+        const context = vm.createContext({ document: page, chrome: { storage: { local: { get: (keys, done) => done(stored) } } }, marked: require('marked'), console });
+        for (const lib of ['footnotes.js', 'frontmatter.js', 'citations.js', 'obsidian.js', 'pagemarks.js']) {
+          vm.runInContext(fs.readFileSync(path.join(root, 'extension/lib', lib), 'utf8'), context);
+        }
+        vm.runInContext(fs.readFileSync(path.join(root, 'extension/preview/preview.js'), 'utf8'), context);
+        ready();
+        return { html: element('content').innerHTML, page };
+      };
+
+      const source = '---\ntitle: "Báo cáo"\nlang: vi\ncitation-style: author-date\nbibliography: refs.bib\n---\n# Heading\n\nAs [@who2019] says.\n';
+      const { html, page } = preview(source, { pendingBibliography: bib, pendingBibliographyName: 'refs.bib' });
+      for (const shown of ['citation-style', 'bibliography:', 'lang: vi', 'title:']) assert.ok(!html.includes(shown), `${shown} in: ${html}`);
+      assert.ok(seen(html).includes('As (World Health Organization, 2019) says.'), html);
+      assert.strictEqual(page.documentElement.lang, 'vi');
+      assert.strictEqual(page.title, 'Báo cáo');
+
+      // Without front matter: the language is English, as in the CLI, and the title is the file's.
+      const plain = preview('# Heading\n\n---\n\nText after a rule.\n');
+      assert.strictEqual(plain.page.documentElement.lang, 'en');
+      assert.strictEqual(plain.page.title, 'paper');
+      assert.ok(plain.html.includes('<hr>') && plain.html.includes('Text after a rule.'), plain.html);
+    });
   }
 
   console.log(`\n\x1b[33mSummary:\x1b[0m ${passed}/${total} tests passed.`);
