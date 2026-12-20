@@ -92,6 +92,11 @@ function getHtmlTemplate({ title, author = '', language = 'en', bodyHtml, option
       if (typeof mermaid !== 'undefined') {
         mermaid.initialize({
           startOnLoad: true,
+          // Numbered ids: the default is the clock, which stands still in the headless browser, so
+          // diagrams shared an id and were drawn into one another. The length of the seed is the
+          // first number: too high to be the id of a heading such as "Mermaid 1".
+          deterministicIds: true,
+          deterministicIDSeed: '0'.repeat(100000),
           look: 'classic',
           theme: '${DARK_DIAGRAM_THEMES.has(theme) ? 'dark' : 'base'}',
           securityLevel: 'loose',
