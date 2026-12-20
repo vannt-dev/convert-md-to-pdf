@@ -1648,6 +1648,43 @@ Text`, { toc: true });
     }
   });
 
+  await asyncTest('core.convertMarkdownToPdf: every diagram of a document is drawn in its own place', async () => {
+    const { execFileSync } = require('child_process');
+    const { findBrowserExecutable } = require('../src/browser/renderer');
+    const browser = findBrowserExecutable();
+    if (!browser) {
+      console.log('   (skipped: no Chrome, Edge or Chromium here)');
+      return;
+    }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-pdf-diagrams-'));
+    const source = path.join(dir, 'diagrams.md');
+    const diagrams = ['flowchart LR\n  A --> B', 'sequenceDiagram\n  C->>D: hi', 'classDiagram\n  class E', 'pie\n  "F": 1\n  "G": 2'];
+    // Headings whose ids look like the ones Mermaid counts up.
+    fs.writeFileSync(source, '# Mermaid 0\n\n## Mermaid 1\n\n' + diagrams.map(code => `\`\`\`mermaid\n${code}\n\`\`\`\n`).join('\n'), 'utf8');
+    try {
+      const page = path.join(dir, 'diagrams.html');
+      await convertMarkdownToPdf(source, page, { format: 'html', toc: true });
+      // As for the PDF: the browser's clock is virtual, so diagrams are drawn at the same instant.
+      const dom = execFileSync(browser, ['--headless=new', '--disable-gpu', '--no-sandbox', '--virtual-time-budget=8000', '--dump-dom',
+        'file:///' + page.replace(/\\/g, '/')], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], timeout: 60000 });
+      if (!dom.includes('data-processed')) {
+        console.log('   (skipped: Mermaid did not load from cdn.jsdelivr.net)');
+        return;
+      }
+      const drawn = dom.split('<pre class="mermaid"').slice(1).map(part => part.slice(0, part.indexOf('</pre>')));
+      assert.strictEqual(drawn.length, diagrams.length);
+      const ids = drawn.map(part => (/<svg[^>]*? id="([^"]+)"/.exec(part) || [])[1]);
+      assert.strictEqual(new Set(ids).size, diagrams.length, `diagram ids: ${ids.join(', ')}`);
+      for (const [index, part] of drawn.entries()) {
+        assert.ok(/<(path|rect|circle|line)\b/.test(part), `diagram ${index + 1} is empty`);
+        assert.ok(!part.includes('Syntax error in text'), `diagram ${index + 1} failed`);
+      }
+      assert.ok(/<h1[^>]*>Mermaid 0</.test(dom), 'the headings are kept');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   // Broken references (--strict)
   const { findBrokenReferences, formatProblem, htmlIds } = require('../src/core/references');
   const strictDir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-pdf-strict-'));
