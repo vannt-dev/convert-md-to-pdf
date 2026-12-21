@@ -1,0 +1,4 @@
+Font Awesome 6 Solid icons, version 6.7.2, by Dave Gandy (https://github.com/FortAwesome/Font-Awesome).
+Licence: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Taken from the @iconify-json/fa6-solid package and drawn by Mermaid as SVG shapes, in
+diagram labels such as fa:fa-car. No changes were made to the icons.

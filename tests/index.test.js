@@ -563,7 +563,7 @@ async function runTests() {
     );
   });
 
-  test('extension: ships KaTeX (with its fonts), Mermaid and highlight.js copied from node_modules', () => {
+  test('extension: ships KaTeX (with its fonts) and highlight.js copied from node_modules', () => {
     const root = path.join(__dirname, '..');
     const same = (shipped, source) => assert.ok(
       fs.readFileSync(path.join(root, 'extension/lib', shipped)).equals(fs.readFileSync(path.join(root, 'node_modules', source))),
@@ -571,7 +571,6 @@ async function runTests() {
     );
     same('katex.min.js', 'katex/dist/katex.min.js');
     same('katex.min.css', 'katex/dist/katex.min.css');
-    same('mermaid.min.js', 'mermaid/dist/mermaid.min.js');
     same('highlight.min.js', '@highlightjs/cdn-assets/highlight.min.js');
     const fonts = fs.readdirSync(path.join(root, 'node_modules/katex/dist/fonts')).filter((f) => f.endsWith('.woff2'));
     assert.ok(fonts.length > 0);
@@ -581,15 +580,39 @@ async function runTests() {
     for (const [, font] of css.matchAll(/url\(fonts\/([^)]+\.woff2)\)/g)) assert.ok(fonts.includes(font), font);
   });
 
+  test('extension: ships Mermaid built with its math and icons plugins, and their licences', () => {
+    const root = path.join(__dirname, '..');
+    const shipped = fs.readFileSync(path.join(root, 'extension/lib/mermaid.min.js'));
+    assert.ok(shipped.equals(require('../scripts/build-mermaid').buildMermaid()),
+      'extension/lib/mermaid.min.js must be the build of scripts/mermaid-entry.js: run `npm run fetch:libs`');
+    const text = shipped.toString('utf8');
+    // MathJax (the math plugin) and the Font Awesome icons are inside; nothing comes from the web.
+    assert.ok(text.includes('MathJax') && text.includes('registerIconPacks'));
+    assert.ok(!/cdn\.jsdelivr|unpkg\.com|(?:src|href)\s*[:=]\s*["'`]https?:/.test(text));
+    for (const file of ['mermaid.LICENSE.txt', 'mermaid.THIRD_PARTY_NOTICES.txt', 'mermaid-plugin-math.THIRD_PARTY_NOTICES.txt', 'font-awesome-solid.LICENSE.txt']) {
+      assert.ok(fs.existsSync(path.join(root, 'extension/lib/licenses', file)), file);
+    }
+    assert.ok(fs.readFileSync(path.join(root, 'extension/lib/licenses/font-awesome-solid.LICENSE.txt'), 'utf8').includes('CC BY 4.0'));
+  });
+
   test('cli: loads the KaTeX and Mermaid versions the extension ships', () => {
-    const { KATEX_VERSION, MERMAID_VERSION, getHtmlTemplate } = require('../src/core/templates');
+    const t = require('../src/core/templates');
+    const { KATEX_VERSION, MERMAID_VERSION, getHtmlTemplate } = t;
     const dev = require('../package.json').devDependencies;
     assert.strictEqual(KATEX_VERSION, dev.katex);
     assert.strictEqual(MERMAID_VERSION, dev.mermaid);
+    assert.strictEqual(t.MERMAID_MATH_VERSION, dev['@mermaid-js/plugin-math']);
+    assert.strictEqual(t.MERMAID_ICONS_VERSION, dev['@mermaid-js/plugin-icons']);
+    assert.strictEqual(t.FA_ICONS_VERSION, dev['@iconify-json/fa6-solid']);
     assert.strictEqual(require('@highlightjs/cdn-assets/package.json').version, require('highlight.js/package.json').version);
     const html = getHtmlTemplate({ title: 'T', bodyHtml: '<p>x</p>' });
     assert.ok(html.includes(`katex@${KATEX_VERSION}/dist/katex.min.js`));
-    assert.ok(html.includes(`mermaid@${MERMAID_VERSION}/dist/mermaid.min.js`));
+    assert.ok(html.includes(`mermaid@${MERMAID_VERSION}/+esm`));
+    assert.ok(html.includes(`plugin-math@${t.MERMAID_MATH_VERSION}/+esm`) && html.includes(`plugin-icons@${t.MERMAID_ICONS_VERSION}/+esm`));
+    assert.ok(html.includes(`fa6-solid@${t.FA_ICONS_VERSION}/icons.json`));
+    // The plugins are registered before the diagrams are drawn, in the same module.
+    assert.ok(html.indexOf('registerPlugins') < html.indexOf("mermaid.run({ querySelector: '.mermaid' })"));
+    assert.ok(html.includes('startOnLoad: false'));
     assert.ok(html.includes('MdPdfMath.renderMath(document.body, katex)'));
     assert.ok(html.includes("look: 'classic'"));
     const off = getHtmlTemplate({ title: 'T', bodyHtml: '', options: { katex: false, mermaid: false } });
@@ -1497,6 +1520,11 @@ Text`, { toc: true });
     const page = mediaPage(jobs);
     assert.ok(page.includes('/dist/d3.min.js') && page.includes('markmap-view@') && page.includes('MdPdfMarkmap'));
     assert.ok(!mediaPage({ diagrams: ['x'], formulas: [] }).includes('markmap-view@'));
+    // With diagrams, the drawing runs inside Mermaid's module, after the plugins are registered;
+    // without them, Mermaid is not loaded.
+    const withDiagram = mediaPage({ diagrams: ['x'], formulas: [] });
+    assert.ok(withDiagram.indexOf('registerPlugins') > 0 && withDiagram.indexOf('registerPlugins') < withDiagram.indexOf('MdPdfMedia.renderMedia(jobs'));
+    assert.ok(!mediaPage({ diagrams: [], formulas: [] }).includes('mermaid@'));
   });
 
   await asyncTest('core.convertMarkdownToPdf: Word gets a mind map drawn by the headless browser', async () => {
