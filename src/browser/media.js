@@ -5,7 +5,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 const { findBrowserExecutable } = require('./renderer');
-const { KATEX_VERSION, MERMAID_VERSION, MARKMAP_VERSION, D3_VERSION } = require('../core/templates');
+const { KATEX_VERSION, MARKMAP_VERSION, D3_VERSION, mermaidModule } = require('../core/templates');
 
 /**
  * Draws the Mermaid diagrams, mind maps and LaTeX formulas of a Word or EPUB export in the
@@ -28,19 +28,13 @@ function mediaPage(jobs) {
   // Inside a script element: `<` written as an escape, so the JSON cannot close it.
   const data = JSON.stringify(jobs).replace(/</g, '\\u003c');
   const scripts = [
-    jobs.diagrams.length ? `<script src="https://cdn.jsdelivr.net/npm/mermaid@${MERMAID_VERSION}/dist/mermaid.min.js"></script>` : '',
     mindmaps ? `<script src="https://cdn.jsdelivr.net/npm/d3@${D3_VERSION}/dist/d3.min.js"></script>` : '',
     mindmaps ? `<script src="https://cdn.jsdelivr.net/npm/markmap-view@${MARKMAP_VERSION}/dist/browser/index.js"></script>` : '',
     mindmaps ? `<script>${MARKMAP_SCRIPT}</script>` : '',
     jobs.formulas.length ? `<script src="https://cdn.jsdelivr.net/npm/katex@${KATEX_VERSION}/dist/katex.min.js"></script>` : ''
   ].join('\n');
-  return `<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><title>md-pdf-studio media</title>
-${scripts}
-<script>${MEDIA_SCRIPT}</script>
-</head><body>
-<script>
-(async function () {
+  // Mermaid, when there are diagrams, comes in a module: the drawing runs inside it, once ready.
+  const draw = `(async function () {
   var jobs = ${data};
   var results;
   try {
@@ -59,8 +53,13 @@ ${scripts}
   out.id = 'mdpdf-media';
   out.textContent = btoa(binary);
   document.body.appendChild(out);
-})();
-</script>
+})();`;
+  return `<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>md-pdf-studio media</title>
+${scripts}
+<script>${MEDIA_SCRIPT}</script>
+</head><body>
+${jobs.diagrams.length ? mermaidModule(draw) : `<script>${draw}</script>`}
 </body></html>
 `;
 }

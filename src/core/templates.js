@@ -6,13 +6,49 @@ const { getThemeStyles } = require('./themes');
 // The browser libraries the page loads from the CDN: the versions the extension ships
 // (devDependencies in package.json; a test keeps them the same).
 const KATEX_VERSION = '0.19.1';
-const MERMAID_VERSION = '12.4.1';
+const MERMAID_VERSION = '13.0.0';
+// Mermaid 13 draws $$TeX$$ in labels and fa: icons only through these plugins, and the icons
+// come from an icon pack (the extension bundles the same three, scripts/mermaid-entry.js).
+const MERMAID_MATH_VERSION = '13.0.0';
+const MERMAID_ICONS_VERSION = '13.0.0';
+const FA_ICONS_VERSION = '1.2.4';
 // Mind maps (```markmap blocks): markmap-view draws them with d3.
 const MARKMAP_VERSION = '0.18.13';
 const D3_VERSION = '7.9.2';
 
 // Themes whose diagram box is dark: Mermaid draws with its dark colours there.
 const DARK_DIAGRAM_THEMES = new Set(['dark', 'cyberpunk']);
+
+const CDN = 'https://cdn.jsdelivr.net/npm';
+
+/**
+ * A module script that loads Mermaid with its math and icons plugins from the CDN, registers
+ * them, then runs `setup`. There `mermaid` is ready, or null if it could not be loaded. Module
+ * scripts run after the page is parsed, but one does not wait for another's `await`, so what
+ * needs Mermaid goes in `setup`.
+ * @param {string} setup JavaScript to run once Mermaid is ready (`await` allowed)
+ * @returns {string}
+ */
+function mermaidModule(setup) {
+  return `<script type="module">
+    let mermaid = null;
+    try {
+      const [core, mathPlugin, iconsPlugin] = await Promise.all([
+        import('${CDN}/mermaid@${MERMAID_VERSION}/+esm'),
+        import('${CDN}/@mermaid-js/plugin-math@${MERMAID_MATH_VERSION}/+esm'),
+        import('${CDN}/@mermaid-js/plugin-icons@${MERMAID_ICONS_VERSION}/+esm')
+      ]);
+      // fa: labels are Font Awesome's solid icons, fetched only for a diagram that has one.
+      const solid = () => fetch('${CDN}/@iconify-json/fa6-solid@${FA_ICONS_VERSION}/icons.json').then((r) => r.json());
+      core.default.registerIconPacks([{ name: 'fa', loader: solid }, { name: 'fas', loader: solid }]);
+      await core.default.registerPlugins([mathPlugin.math, iconsPlugin.icons]);
+      mermaid = core.default;
+    } catch (err) {
+      console.error('Mermaid could not be loaded:', err);
+    }
+    ${setup}
+  </script>`;
+}
 
 // Draws the math once KaTeX is loaded; the extension ships the same file as lib/math.js.
 const MATH_SCRIPT = fs.readFileSync(path.join(__dirname, 'math.js'), 'utf8');
@@ -86,12 +122,10 @@ function getHtmlTemplate({ title, author = '', language = 'en', bodyHtml, option
 
   ${enableMermaid ? `
   <!-- Mermaid.js for diagrams -->
-  <script src="https://cdn.jsdelivr.net/npm/mermaid@${MERMAID_VERSION}/dist/mermaid.min.js"></script>
-  <script>
-    document.addEventListener("DOMContentLoaded", function() {
-      if (typeof mermaid !== 'undefined') {
+  ${mermaidModule(`
+      if (mermaid) {
         mermaid.initialize({
-          startOnLoad: true,
+          startOnLoad: false,
           // Numbered ids: the default is the clock, which stands still in the headless browser, so
           // diagrams shared an id and were drawn into one another. The length of the seed is the
           // first number: too high to be the id of a heading such as "Mermaid 1".
@@ -111,9 +145,13 @@ function getHtmlTemplate({ title, author = '', language = 'en', bodyHtml, option
             messageMargin: 35
           }
         });
+        try {
+          await mermaid.run({ querySelector: '.mermaid' });
+        } catch (err) {
+          console.error('Mermaid render error:', err);
+        }
       }
-    });
-  </script>
+  `)}
   ` : ''}
 
   ${enableMarkmap ? `
@@ -250,8 +288,12 @@ function getHtmlTemplate({ title, author = '', language = 'en', bodyHtml, option
 module.exports = {
   getHtmlTemplate,
   getThemeStyles,
+  mermaidModule,
   KATEX_VERSION,
   MERMAID_VERSION,
+  MERMAID_MATH_VERSION,
+  MERMAID_ICONS_VERSION,
+  FA_ICONS_VERSION,
   MARKMAP_VERSION,
   D3_VERSION
 };
