@@ -40,11 +40,12 @@ const CONFIG_KEYS = {
   outline: BOOLEAN,
   strict: BOOLEAN,
   bibliography: STRING,
+  referenceDocx: STRING,
   browser: STRING
 };
 
 /** Paths in the file are relative to the file's folder. */
-const PATH_KEYS = ['output', 'css', 'browser', 'bibliography'];
+const PATH_KEYS = ['output', 'css', 'browser', 'bibliography', 'referenceDocx'];
 
 /** The front matter keys that set the same thing as an option, where the names differ. */
 const FRONT_MATTER_KEYS = {
@@ -52,7 +53,7 @@ const FRONT_MATTER_KEYS = {
   css: ['cssFile', 'css']
 };
 /** Options that front matter cannot set: the config file always applies to them. */
-const NOT_IN_FRONT_MATTER = ['output', 'format', 'keepHtml', 'include', 'strict', 'browser'];
+const NOT_IN_FRONT_MATTER = ['output', 'format', 'keepHtml', 'include', 'strict', 'referenceDocx', 'browser'];
 
 /**
  * The config file that applies to `startDir`: `.mdpdfrc` or `.mdpdfrc.json` in that folder or

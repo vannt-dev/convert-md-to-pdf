@@ -7,6 +7,7 @@ const { drawMedia } = require('../browser/media');
 const { resolvePath, parseFrontMatter } = require('./utils');
 const { expandIncludes } = require('./include');
 const { markdownToDocx } = require('./docx');
+const { readReferenceDocx } = require('./docx-reference');
 const { markdownToEpub } = require('./epub');
 const { buildDocument, collectHeadings, collectMedia, mediaLookup } = require('./docmodel');
 const { BrokenReferencesError, findBrokenReferences, htmlIds } = require('./references');
@@ -109,7 +110,9 @@ function obsidianEnabled(markdown, options = {}) {
  *   `options.a11y` checks the source for what makes the output hard to use with a screen
  *   reader (see accessibility.js); the file is written all the same.
  *   `options.bibliography` names the BibTeX file(s) for `[@key]` citations (else the front matter's
- *   `bibliography`, relative to the Markdown file); `options.citationStyle` is `numeric` or `author-date`
+ *   `bibliography`, relative to the Markdown file); `options.citationStyle` is `numeric` or `author-date`.
+ *   `options.referenceDocx` names the Word template (.docx or .dotx) a Word export takes its styles,
+ *   page setup, header and footer from; other formats leave it out
  * @returns {Promise<{ outputPath: string, htmlPath: string, pdfPath: string, includedFiles: string[], warnings: string[],
  *   accessibility?: Object[] }>}
  *   `outputPath` is the file that was asked for, whatever its format; `warnings` names what a
@@ -137,6 +140,9 @@ async function convertMarkdownToPdf(inputPath, outputPath, options = {}) {
     const parsed = path.parse(absInputPath);
     absOutputPath = path.join(parsed.dir, `${parsed.name}.${format}`);
   }
+
+  // First of all, so that a template that cannot be used is known at once.
+  const reference = format === 'docx' && options.referenceDocx ? readReferenceDocx(resolvePath(options.referenceDocx)) : null;
 
   // Read Markdown, pulling in the files it imports with `@import "path"`
   let markdownContent = fromText ? options.markdown : fs.readFileSync(absInputPath, 'utf8');
@@ -191,12 +197,13 @@ async function convertMarkdownToPdf(inputPath, outputPath, options = {}) {
     const { media, warnings } = options.media
       ? { media: options.media, warnings: [] }
       : await drawDocumentMedia(document, options);
-    fs.writeFileSync(absOutputPath, build(markdownContent, { ...options, media, baseDir: path.dirname(absInputPath) }));
+    fs.writeFileSync(absOutputPath, build(markdownContent, { ...options, media, reference, baseDir: path.dirname(absInputPath) }));
     return {
       outputPath: absOutputPath,
       htmlPath: null,
       pdfPath: null,
-      includedFiles,
+      // Watch mode follows the template too.
+      includedFiles: reference ? [...includedFiles, resolvePath(options.referenceDocx)] : includedFiles,
       warnings: [...citations.warnings, ...warnings],
       ...accessibility
     };
@@ -272,6 +279,7 @@ module.exports = {
   markdownToEpub,
   parseMarkdownToHtml,
   pdfOutline,
+  readReferenceDocx,
   renderHtmlToPdf,
   temporaryHtmlPath
 };

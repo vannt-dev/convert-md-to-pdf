@@ -51,6 +51,7 @@ program
   .option('--no-outline', 'Leave out the PDF bookmarks (outline) made from the headings')
   .option('--strict', 'Fail, writing nothing, when a picture, a linked local file, an #anchor or a footnote is missing', false)
   .option('--bibliography <file>', 'BibTeX file for [@key] citations; a References list is added (default: front matter "bibliography")')
+  .option('--reference-docx <file>', 'Word template (.docx or .dotx) whose styles, page setup, header and footer the Word output takes (with -f docx)')
   .option('--a11y [mode]', 'Report what makes the output hard to use with a screen reader (alt text, heading order, title, language, link text, table headers, CSS contrast); --a11y=strict also exits 1 when anything is found')
   .option('-b, --browser <path>', 'Custom Chrome/Edge executable path')
   .option('--config <path>', 'Project config file (default: .mdpdfrc or .mdpdfrc.json here or in a parent)')
@@ -125,6 +126,8 @@ program
         if (options.css) console.log(`   CSS:    ${path.resolve(options.css)}`);
         if (options.strict) console.log('   Strict: a file with broken references is not written');
         if (options.bibliography) console.log(`   Biblio: ${path.resolve(options.bibliography)}`);
+        if (options.referenceDocx && targetFormat === 'docx') console.log(`   Word:   template ${path.resolve(options.referenceDocx)}`);
+        else if (flags.referenceDocx) console.error('\x1b[33m⚠ Warning:\x1b[0m --reference-docx is for Word output only: add -f docx');
         if (a11y) console.log(`   A11y:   accessibility check${a11y === 'strict' ? ' (strict: exit code 1 when anything is found)' : ''}`);
         console.log('   (a file\'s front matter can change these for that file)');
 
@@ -194,6 +197,7 @@ program
               a11y: a11y !== null,
               // Relative to the current folder; the front matter's is relative to the file.
               bibliography: fileOptions.bibliography ? path.resolve(fileOptions.bibliography) : undefined,
+              referenceDocx: fileOptions.referenceDocx || undefined,
               executablePath: fileOptions.browser
             });
           } catch (err) {

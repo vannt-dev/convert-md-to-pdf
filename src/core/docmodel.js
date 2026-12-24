@@ -357,6 +357,12 @@ function buildDocument(rawMarkdown = '', options = {}) {
     pageSize: options.pageSize || frontMatter.pageSize || 'A4',
     orientation: options.orientation || frontMatter.orientation || (frontMatter.landscape ? 'landscape' : 'portrait'),
     margin: options.margin || frontMatter.margin || '14mm 12mm 16mm 12mm',
+    // What was asked for, and is not a default: it goes before the page of a Word template
+    asked: {
+      pageSize: Boolean(options.pageSize || frontMatter.pageSize),
+      orientation: Boolean(options.orientation || frontMatter.orientation || frontMatter.landscape !== undefined),
+      margin: Boolean(options.margin || frontMatter.margin)
+    },
     toc: options.toc !== undefined ? options.toc : Boolean(frontMatter.toc),
     cover: options.cover !== undefined ? options.cover : Boolean(frontMatter.cover),
     highlight: options.highlight !== undefined ? options.highlight : frontMatter.highlight !== false,

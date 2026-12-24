@@ -72,6 +72,23 @@ anything else is not published by vannt-dev.
 
   Each citation points to its entry (a link in PDF and HTML) in a **References** list added at the end of the document, or where a line `<div id="refs"></div>` or `::: refs` / `:::` stands. The list holds only the works cited: numbered in the order they are first cited, or by author name in author-date style (two works with the same names and year become 2020a and 2020b). Each entry gives the authors, year, title, journal or book title (in italics), volume(issue), pages, publisher, and the DOI or web address as a link. The heading follows `lang` ("References", "Tài liệu tham khảo" for `lang: vi`); `reference-section-title: Sources` in the front matter sets another. A key the bibliography lacks stays as typed and is named once in a warning; a bare `@name` that is no key (a handle, `@import`) is left alone. Code spans, code blocks and e-mail addresses (`a@b.com`) are never read as citations. The BibTeX reader handles braces and quotes, `@string` abbreviations and `#` joins, month names, `and`-separated author lists (`Last, First`, `First Last`, `van der Berg, Jan`, `{World Health Organization}` for an organisation) and LaTeX accents and escapes (`{\"o}` → ö, `\'{e}` → é, `\&` → &, `--` → –); an entry it cannot read is skipped with a warning naming its line. It is a simple, fixed format, not a CSL processor: no `.csl` style files. PDF, HTML, Word and EPUB; watch mode follows the `.bib` file. In the extension, pick the file with **📚 Bibliography (.bib)** in the popup, or drop it together with the `.md` (the extension cannot open files beside the Markdown on its own); the preview lists what it could not read. The history keeps a `.bib` up to 200 KB with its document.
 - 📘 **Word & EPUB Export (CLI; Word also in the extension)**: `-f docx` writes a Word document and `-f epub` an EPUB 3 e-book, straight from the Markdown. Headings, lists (nested, numbered from any start, task lists), tables with their alignment, code blocks, quotes, footnotes, links and local images become the real thing in each format — Word styles you can restyle, a chapter per top-level heading and a navigation menu in the EPUB. `--toc`, `--cover`, page size, orientation and margins apply to Word; `--toc` and `--cover` to EPUB. Mermaid diagrams and mind maps become PNG pictures (drawn at twice their size for print, shrunk to fit the page, with the diagram's source as their alternative text), and formulas become equations: native Word equations you can edit, and MathML in the EPUB. They are drawn by the same headless Chrome, Edge or Chromium as the PDF, which loads Mermaid, markmap and KaTeX from cdn.jsdelivr.net, as for the PDF; a document without diagrams, mind maps or formulas starts no browser. When there is no browser or no network, or Mermaid cannot read a diagram, the run still succeeds: a warning names what is kept as its source (a diagram or mind map as code, a formula as typed). `--no-mermaid`, `--no-markmap` and `--no-katex` keep them as source on purpose. Themes and custom CSS are for PDF and HTML only. An image on the web is not downloaded — it is named in Word and becomes a link in the EPUB — and a link to a neighbouring file keeps its text only.
+- 🎨 **Word Templates (CLI)**: `-f docx --reference-docx corp.dotx` gives the Word document the look of your own template, a `.docx` or `.dotx` file: its styles, theme and fonts, list markers, page size and margins, headers and footers with their pictures, page numbers and fields. The text of the template is not copied, and neither are its macros, comments or editing protection. Set it once for a repo with `"referenceDocx": "brand/corp.dotx"` in `.mdpdfrc`; watch mode follows the template too.
+
+  Styles are looked up by name, also in a template made with a Word that is not in English (a built-in style keeps its English name in the file):
+
+  | In the Markdown | Style of the template |
+  | :--- | :--- |
+  | Text | `Body Text` if the template has it, else `Normal` |
+  | Headings | `Heading 1` to `Heading 6`, with their numbering if they have one |
+  | Lists | `List Bullet` and `List Number` with their markers (`List Bullet 2` ... for deeper levels), else `List Paragraph` |
+  | Code blocks, inline code | `Code Block`, `Source Code`, `Code` or `HTML Preformatted`; the character style `Inline Code`, `Verbatim Char`, `Code Char` or `HTML Code` |
+  | Quotes and callouts | `Quote` or `Block Text` |
+  | Tables | The template's default table style, else `Table` or `Table Grid`; the text in `Table Text`, `Table Contents` or `Compact` |
+  | Links, diagrams, `---` | `Hyperlink`, `Figure`, `Horizontal Line` |
+  | `--cover` | `Title`, `Subtitle`, `Author`, `Date` |
+  | `--toc` | `TOC Heading`, `TOC 1` to `TOC 3` |
+
+  A style the template lacks is filled in with the tool's own, based on the template's `Normal`. A style with another name can get a second one: in Word, rename `ACME Listing` to `ACME Listing,Code Block`. A page size, orientation or margin set by a flag, the front matter or `.mdpdfrc` wins over the template's; `--font` has no effect, as the fonts are the template's. In a template with several sections, the last one gives the page, header and footer. A template that is damaged, has a password, or is an old `.doc` or a "Strict Open XML" file stops the run with exit code 1 and a message that says so. Other formats ignore the option, and the extension does not have it.
 - 🔖 **PDF Bookmarks (CLI)**: The PDF gets an outline (bookmarks) built from its headings, nested by level, so a PDF viewer's sidebar can jump to any section. On by default; `--no-outline` or `outline: false` in the front matter leaves it out. The extension prints through the browser's print dialog, which does not add bookmarks.
 - 📎 **File Includes (CLI)**: A line that holds only `@import "chapters/intro.md"` is replaced by that file, relative to the file the line is in. A Markdown file is inserted as Markdown (without its front matter) and may import further files; any other file — `@import "src/app.js"` — is inserted as a code block labelled with its extension. Lines inside a code block are left alone, a missing file or files that import each other stop the conversion with the file and line, and watch mode follows the imported files. `--no-include` turns it off.
 - 🔒 **Strict Mode (CLI)**: `--strict` refuses a document with broken references instead of writing a file with holes in it: a picture that cannot be loaded (a missing or unreadable file, by relative path, absolute path or `file:///` address; for PDF also a web picture that does not answer), a link to a local file that does not exist, a link to an `#anchor` no heading has, and a footnote reference without a note. Every problem is listed with its file and line, also in imported files; that file is not written, the other inputs are still checked and converted, and the run ends with exit code 1. Works for PDF, HTML, Word and EPUB; `"strict": true` in `.mdpdfrc` turns it on for a repo. Code blocks and formulas are not searched. The anchors are those of the output: in PDF and HTML headings get them from `--toc`.
@@ -148,6 +165,9 @@ npx md-pdf-studio ./docs/ -o ./dist/
 # Word document with a cover page and a table of contents
 npx md-pdf-studio report.md -f docx --cover --toc
 
+# Word document in the style of a company template
+npx md-pdf-studio report.md -f docx --reference-docx corp.dotx
+
 # EPUB e-book, one chapter per top-level heading
 npx md-pdf-studio book.md -f epub -o book.epub
 
@@ -212,6 +232,7 @@ toc: true
 | `--no-outline` | | Leave out the PDF bookmarks (outline) made from the headings | `false` |
 | `--strict` | | Fail, writing nothing, when a picture, a linked local file, an `#anchor` or a footnote is missing | `false` |
 | `--bibliography <file>` | | BibTeX file for `[@key]` citations; a References list of the works cited is added (relative to the current folder) | front matter `bibliography` |
+| `--reference-docx <file>` | | Word template (`.docx` or `.dotx`) whose styles, page setup, header and footer the Word output takes; with `-f docx` | |
 | `--a11y [strict]` | | List what makes the output hard to use with a screen reader (alt text, heading order, title, language, link text, table headers, CSS contrast); `--a11y=strict` also exits 1 when anything is found | off |
 | `-b, --browser <path>` | | Chrome, Edge or Chromium executable to print the PDF with | Found automatically |
 | `--config <path>` | | Project config file to read (see below) | `.mdpdfrc` or `.mdpdfrc.json`, if found |
@@ -233,7 +254,7 @@ A repo can keep its build settings in a `.mdpdfrc` (or `.mdpdfrc.json`) file, so
 }
 ```
 
-Keys: `output`, `format`, `theme`, `font`, `cover`, `pageSize`, `landscape`, `margin`, `toc`, `pageNumbers`, `header`, `footer`, `watermark`, `css`, `keepHtml`, `mermaid`, `markmap`, `katex`, `highlight`, `include`, `obsidian`, `outline`, `strict`, `bibliography`, `browser`. Paths (`output`, `css`, `bibliography`, `browser`) are relative to the config file's folder.
+Keys: `output`, `format`, `theme`, `font`, `cover`, `pageSize`, `landscape`, `margin`, `toc`, `pageNumbers`, `header`, `footer`, `watermark`, `css`, `keepHtml`, `mermaid`, `markmap`, `katex`, `highlight`, `include`, `obsidian`, `outline`, `strict`, `bibliography`, `referenceDocx`, `browser`. Paths (`output`, `css`, `bibliography`, `referenceDocx`, `browser`) are relative to the config file's folder.
 
 - **Where it is found:** in the current folder, else in the nearest parent folder, stopping at the repository root (the folder that holds `.git`). In one folder `.mdpdfrc` is used before `.mdpdfrc.json`. `--config <path>` reads another file instead; `--no-config` reads none.
 - **Which setting wins:** command-line flags, then the file's front matter, then `.mdpdfrc`, then the built-in defaults. So `.mdpdfrc` sets the repo's defaults, one document can change them in its front matter, and a flag changes them for one run.
@@ -338,10 +359,13 @@ convert-md-to-pdf/
 │   │   ├── accessibility.js # --a11y findings placed at their file and line
 │   │   ├── docmodel.js      # Format-neutral document model (blocks of flat runs)
 │   │   ├── docx.js          # Word (.docx) writer
+│   │   ├── docx-reference.js # Word template of --reference-docx: styles, lists, page, header & footer
 │   │   ├── docx-browser.js  # Word export in the extension (bundled by scripts/bundle-docx.js)
 │   │   ├── epub.js          # EPUB 3 writer
 │   │   ├── images.js        # Local image reading & sizes
 │   │   ├── zip.js           # ZIP container writer for docx/epub
+│   │   ├── unzip.js         # ZIP reader for the Word template, with size limits
+│   │   ├── xmlread.js       # XML reader for the parts of the Word template
 │   │   ├── cover.js         # Cover page generator
 │   │   ├── toc.js           # Dotted leader line TOC generator
 │   │   ├── sanitizer.js     # HTML sanitizer & escaping

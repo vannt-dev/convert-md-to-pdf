@@ -1613,6 +1613,337 @@ Text`, { toc: true });
     fs.rmSync(picDir, { recursive: true, force: true });
   });
 
+  // 12. --reference-docx: the look of a Word template
+  const { bullet, checkDocxPackage, logo, templateBytes, templateParts } = require('./docx-template');
+  const { parseReferenceDocx, readReferenceDocx } = require('../src/core/docx-reference');
+  const templateSource = [
+    '---', 'title: Report', 'author: A & B', 'date: 2026', '---',
+    '# One', '',
+    'Text with `code` and a [link](https://example.com/).', '',
+    '## Two', '', '### Three', '',
+    '- a', '  - b', '    - c', '', '  more of a', '',
+    '1. one', '2. two', '', 'between', '',
+    '5. five', '   1. inner', '',
+    '> quoted', '>', '> > deeper', '>', '> - in a quote', '',
+    '```', 'line 1', 'line 2', '```', '',
+    '| H |', '|---|', '| x |', '',
+    '![p](pic.png)', '',
+    '---', ''
+  ].join('\n');
+  // Not exportDir: that one is removed by a test further on.
+  const templateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-pdf-reference-'));
+  fs.writeFileSync(path.join(templateDir, 'pic.png'), png);
+  const withTemplate = (changes, options = {}, source = templateSource) =>
+    checkDocxPackage(markdownToDocx(source, { baseDir: templateDir, reference: parseReferenceDocx(templateBytes(changes)), ...options }));
+  /** The paragraph that holds a text, with its properties. */
+  const paragraphOf = (xml, text) => {
+    const at = xml.indexOf(`>${text}</w:t>`);
+    assert.ok(at > 0, `"${text}" is in the document`);
+    return xml.slice(xml.lastIndexOf('<w:p>', at), xml.indexOf('</w:p>', at));
+  };
+
+  test('docx: a document written without a template holds together', () => {
+    checkDocxPackage(markdownToDocx(templateSource, { baseDir: templateDir, toc: true, cover: true }));
+  });
+
+  test('docx reference: text takes the styles of the template, found by name and not by id', () => {
+    const zip = withTemplate({}, { toc: true, cover: true });
+    const body = zip.readAsText('word/document.xml');
+    assert.ok(body.includes('<w:pStyle w:val="Titel"/></w:pPr><w:r><w:t xml:space="preserve">Report</w:t>'), 'the cover title');
+    assert.ok(paragraphOf(body, 'A &amp; B').includes('<w:pStyle w:val="Untertitel"/>'), 'the author, for want of a style of its own');
+    assert.ok(paragraphOf(body, '2026').includes('<w:pStyle w:val="Datum"/>'));
+    assert.ok(/<w:pStyle w:val="berschrift1"\/><\/w:pPr><w:bookmarkStart w:id="\d+" w:name="h_one"\/>/.test(body));
+    assert.ok(/<w:pStyle w:val="berschrift2"\/><\/w:pPr><w:bookmarkStart w:id="\d+" w:name="h_two"\/>/.test(body), 'whatever the case of the name');
+    // Text without a style of its own is in the template's Normal: no style is named.
+    assert.ok(body.includes('<w:p><w:r><w:t xml:space="preserve">Text with </w:t></w:r><w:r><w:rPr><w:rStyle w:val="ACME&amp;Code"/></w:rPr><w:t xml:space="preserve">code</w:t>'), body);
+    assert.ok(body.includes('<w:rStyle w:val="Link"/>'));
+    assert.ok(body.includes('<w:pStyle w:val="Verzeichnis1"/></w:pPr><w:hyperlink'), 'the contents, not indented by hand');
+    // The quote keeps the indentation of its style; only what is deeper gets one.
+    assert.ok(paragraphOf(body, 'quoted').startsWith('<w:p><w:pPr><w:pStyle w:val="Zitat"/></w:pPr>'));
+    assert.ok(paragraphOf(body, 'deeper').includes('<w:pStyle w:val="Zitat"/><w:ind w:left="1224"/>'));
+    // Found by its second name; the lines of the block are kept together.
+    assert.ok(paragraphOf(body, 'line 1').includes('<w:pStyle w:val="ACMEListing"/><w:contextualSpacing/>'));
+    // The table style decides on borders, shading and the header row.
+    assert.ok(body.includes('<w:tblPr><w:tblStyle w:val="ACMETabelle"/><w:tblW w:w="0" w:type="auto"/><w:tblLook '));
+    assert.ok(!body.includes('<w:tblBorders>') && !body.includes('w:fill="F2F2F2"'));
+    assert.ok(!paragraphOf(body, 'H').includes('<w:b/>'));
+
+    // The styles of the template are all there, as they were; ours are added for the rest.
+    const styles = zip.readAsText('word/styles.xml');
+    const theirs = templateParts()['word/styles.xml'];
+    assert.ok(styles.includes(theirs.slice(theirs.indexOf('<w:styles'), -'</w:styles>'.length)));
+    // "Heading3" is the id of another style there, so ours has another one.
+    const own = /<w:pStyle w:val="([^"]+)"\/><\/w:pPr><w:bookmarkStart w:id="\d+" w:name="h_three"\/>/.exec(body)[1];
+    assert.notStrictEqual(own, 'Heading3');
+    assert.ok(styles.includes(`w:styleId="${own}"><w:name w:val="heading 3"/><w:basedOn w:val="Standard"/>`), styles);
+    // A style without an id cannot be used, but its name is taken all the same.
+    withTemplate({ 'word/styles.xml': xml => xml.replace(' w:styleId="Zitat"', '') });
+    // Styles nothing uses are not added.
+    assert.ok(!styles.includes('"heading 4"') && !styles.includes('"Code Block"'));
+    assert.ok(!body.includes('Text of the template'), 'the text of the template stays out');
+  });
+
+  test('docx reference: a style the template lacks is ours, and a table without a style is drawn as before', () => {
+    const bare = style => `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${style}</w:styles>`;
+    const normal = '<w:style w:type="paragraph" w:default="1" w:styleId="N"><w:name w:val="Normal"/></w:style>';
+    const plain = { 'word/styles.xml': bare(normal), 'word/numbering.xml': null, 'word/_rels/numbering.xml.rels': null, 'word/settings.xml': null, 'word/_rels/settings.xml.rels': null };
+    plain['word/_rels/document.xml.rels'] = xml => xml.replace(/<Relationship Id="rId[23]"[^>]*>/g, '');
+    const zip = withTemplate(plain, { toc: true, cover: true });
+    const body = zip.readAsText('word/document.xml');
+    for (const id of ['Title', 'CoverLine', 'Heading1', 'Heading2', 'Heading3', 'ContentsEntry', 'Quote', 'CodeBlock', 'TableText', 'Rule']) {
+      assert.ok(body.includes(`<w:pStyle w:val="${id}"/>`), id);
+    }
+    assert.ok(body.includes('<w:tblBorders>') && paragraphOf(body, 'H').includes('<w:b/>'));
+    assert.ok(paragraphOf(body, 'quoted').includes('<w:ind w:left="360"/>'));
+    assert.ok(zip.readAsText('word/styles.xml').includes('<w:name w:val="Quote"/><w:basedOn w:val="N"/>'));
+    assert.ok(!zip.getEntry('word/settings.xml'));
+
+    // "Body Text" is the style of the text when the template has it, and "Table Grid" of tables:
+    // it says nothing about the header row, which stays bold.
+    const named = withTemplate({
+      'word/settings.xml': xml => xml.replace(/<w:defaultTableStyle[^>]*>/, ''),
+      'word/styles.xml': bare(
+        `${normal}<w:style w:type="paragraph" w:styleId="BT"><w:name w:val="Body Text"/></w:style>` +
+        '<w:style w:type="table" w:styleId="TG"><w:name w:val="Table Grid"/></w:style>'
+      ),
+      'word/numbering.xml': null, 'word/_rels/numbering.xml.rels': null,
+      'word/_rels/document.xml.rels': xml => xml.replace(/<Relationship Id="rId2"[^>]*>/g, '')
+    }).readAsText('word/document.xml');
+    assert.ok(paragraphOf(named, 'Text with ').includes('<w:pStyle w:val="BT"/>'));
+    assert.ok(named.includes('<w:tblStyle w:val="TG"/>') && paragraphOf(named, 'H').includes('<w:b/>'));
+  });
+
+  test('docx reference: lists take the markers and indents of the template, and still start where they should', () => {
+    const zip = withTemplate({});
+    const body = zip.readAsText('word/document.xml');
+    const numbering = zip.readAsText('word/numbering.xml');
+    // List Bullet and its second level; the third is not in the template, so it is ours.
+    assert.ok(paragraphOf(body, 'a').includes('<w:pStyle w:val="Aufzhlungszeichen"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="7"/></w:numPr><w:ind w:left="357" w:hanging="357"/>'));
+    assert.ok(paragraphOf(body, 'b').includes('<w:pStyle w:val="Aufzhlungszeichen"/><w:numPr><w:ilvl w:val="1"/><w:numId w:val="7"/></w:numPr><w:ind w:left="714" w:hanging="357"/>'));
+    assert.ok(paragraphOf(body, 'c').includes('<w:numPr><w:ilvl w:val="2"/><w:numId w:val="8"/></w:numPr><w:ind w:left="1434" w:hanging="360"/>'));
+    // More text of an item lines up with it, without a marker.
+    assert.ok(paragraphOf(body, 'more of a').startsWith('<w:p><w:pPr><w:ind w:left="357"/></w:pPr>'));
+    // Numbered lists: the template's numbers, each list a list of its own.
+    const list = text => /<w:numId w:val="(\d+)"\/>/.exec(paragraphOf(body, text))[1];
+    assert.ok(paragraphOf(body, 'one').includes('<w:pStyle w:val="Listennummer"/>') && paragraphOf(body, 'one').includes('<w:ind w:left="500" w:hanging="400"/>'));
+    assert.strictEqual(list('one'), list('two'));
+    assert.notStrictEqual(list('one'), list('five'));
+    assert.ok(numbering.includes(`<w:num w:numId="${list('five')}"><w:abstractNumId w:val="2"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="5"/></w:lvlOverride></w:num>`), numbering);
+    assert.notStrictEqual(list('inner'), list('five'), 'no second level in the template: ours');
+    // Inside a quote, a list starts from where the quote does.
+    // Word's own Quote style is centred, which a list should not be.
+    assert.ok(paragraphOf(body, 'in a quote').includes('<w:pStyle w:val="Zitat"/>'));
+    assert.ok(paragraphOf(body, 'in a quote').includes('<w:ind w:left="1221" w:hanging="357"/><w:jc w:val="left"/>'));
+    // The picture of the bullets came along.
+    assert.ok(zip.getEntry('word/media/bullet.png').getData().equals(bullet));
+  });
+
+  test('docx reference: lists defined by a list style, and levels a list changes, are followed', () => {
+    const zip = withTemplate({
+      // List Bullet leads to a list whose levels are those of the list style "Marks"; round in a circle is no harm.
+      'word/styles.xml': xml => xml.replace('</w:styles>',
+        '<w:style w:type="numbering" w:styleId="Marks"><w:name w:val="Marks"/><w:pPr><w:numPr><w:numId w:val="7"/></w:numPr></w:pPr></w:style></w:styles>')
+        .replace(/(w:val="List Bullet"\/><w:pPr><w:numPr><w:numId w:val=")7/, '$18'),
+      'word/numbering.xml': xml => xml
+        .replace('<w:abstractNum w:abstractNumId="2">', '<w:abstractNum w:abstractNumId="9"><w:numStyleLink w:val="Marks"/></w:abstractNum><w:abstractNum w:abstractNumId="2">')
+        .replace('<w:num w:numId="3"><w:abstractNumId w:val="2"/></w:num>',
+          '<w:num w:numId="8"><w:abstractNumId w:val="9"/></w:num><w:num w:numId="3"><w:abstractNumId w:val="2"/>' +
+          '<w:lvlOverride w:ilvl="0"><w:lvl w:ilvl="0"><w:numFmt w:val="upperRoman"/></w:lvl></w:lvlOverride></w:num>')
+    });
+    assert.ok(paragraphOf(zip.readAsText('word/document.xml'), 'b').includes('<w:ilvl w:val="1"/><w:numId w:val="8"/></w:numPr><w:ind w:left="714" w:hanging="357"/>'));
+    assert.ok(zip.readAsText('word/numbering.xml').includes(
+      '<w:lvlOverride w:ilvl="0"><w:startOverride w:val="5"/><w:lvl w:ilvl="0"><w:numFmt w:val="upperRoman"/></w:lvl></w:lvlOverride></w:num>'));
+    // Styles that name lists the template does not have (5 for the headings) are not given one of ours.
+    const listless = parseReferenceDocx(templateBytes({
+      'word/numbering.xml': null, 'word/_rels/numbering.xml.rels': null,
+      'word/_rels/document.xml.rels': xml => xml.replace(/<Relationship Id="rId2"[^>]*>/, '')
+    }));
+    const own = new (require('adm-zip'))(markdownToDocx(templateSource, { reference: listless })).readAsText('word/numbering.xml');
+    assert.deepStrictEqual([...own.matchAll(/<w:num w:numId="(\d+)"/g)].map(match => Number(match[1])), [8, 9, 10, 11]);
+    withTemplate({ 'word/numbering.xml': xml => xml.replace('<w:abstractNum w:abstractNumId="4">', '<w:abstractNum w:abstractNumId="4"><w:numStyleLink w:val="Aufzhlungszeichen"/>') });
+  });
+
+  test('docx reference: page, header and footer come from the last section, with what they need', () => {
+    const zip = withTemplate({});
+    const body = zip.readAsText('word/document.xml');
+    const section = body.slice(body.lastIndexOf('<w:sectPr'));
+    assert.ok(section.includes('<w:pgSz w:w="10000" w:h="15000"/>'), section);
+    assert.ok(section.includes('<w:pgMar w:top="1500" w:right="1000" w:bottom="1400" w:left="1600" w:header="600" w:footer="500" w:gutter="100"/>'));
+    assert.ok(section.includes('<w:pgNumType w:start="5"/><w:cols w:space="708"/><w:titlePg/><w:docGrid w:linePitch="360"/></w:sectPr>'), 'and no printer settings');
+    // The first page has its own header; the other pages have the one of the section before.
+    const rels = zip.readAsText('word/_rels/document.xml.rels');
+    const target = id => new RegExp(`Id="${id}"[^>]*Target="([^"]+)"`).exec(rels)[1];
+    const refs = [...section.matchAll(/<w:(header|footer)Reference w:type="(\w+)" r:id="(\w+)"\/>/g)].map(([, kind, type, id]) => [kind, type, target(id)]);
+    assert.deepStrictEqual(refs.sort(), [['footer', 'default', 'footer1.xml'], ['header', 'default', 'header1.xml'], ['header', 'first', '/word/header2.xml']]);
+    // The table fits the text: 10000 - 1000 - 1600 - 100.
+    assert.ok(body.includes('<w:gridCol w:w="7300"/>'));
+
+    // The logo of the header and our picture both have their place.
+    assert.ok(zip.getEntry('word/media/image1.png').getData().equals(logo));
+    assert.ok(zip.getEntry('word/media/image2.png').getData().equals(png));
+    assert.ok(zip.readAsText('word/_rels/footer1.xml.rels').includes('Target="https://acme.example/" TargetMode="External"'));
+    assert.ok(!body.includes('<wp:docPr id="1" '), 'the logo has that id');
+    // The header shows a property of the document, so the properties come along; the company too.
+    assert.ok(zip.getEntry('docProps/custom.xml'));
+    const app = zip.readAsText('docProps/app.xml');
+    assert.ok(app.includes('<Company>ACME &amp; Sons</Company>') && !app.includes('Secret'));
+
+    // Settings: those of the layout only.
+    const settings = zip.readAsText('word/settings.xml');
+    for (const kept of ['defaultTabStop', 'evenAndOddHeaders', 'compatibilityMode', 'clrSchemeMapping', 'defaultTableStyle']) assert.ok(settings.includes(kept), kept);
+    for (const left of ['attachedTemplate', 'documentProtection', 'zoom']) assert.ok(!settings.includes(left), left);
+    const names = zip.getEntries().map(entry => entry.entryName);
+    assert.ok(names.includes('word/theme/theme1.xml'));
+    for (const left of ['vbaProject.bin', 'printerSettings1.bin', 'body.png', 'settings.xml.rels']) assert.ok(!names.some(name => name.includes(left)), left);
+  });
+
+  test('docx reference: a page size, orientation or margin that was asked for wins over the template', () => {
+    const section = (options, source) => /<w:pgSz.*?<w:pgMar[^>]*>/.exec(withTemplate({}, options, source).readAsText('word/document.xml'))[0];
+    assert.ok(section({ orientation: 'landscape' }).startsWith('<w:pgSz w:w="15000" w:h="10000" w:orient="landscape"/>'));
+    assert.ok(section({ pageSize: 'Letter' }).startsWith('<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1500"'));
+    assert.ok(section({ margin: '1in' }).endsWith('<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="600" w:footer="500" w:gutter="100"/>'));
+    assert.ok(section({}, '---\npageSize: A3\n---\nx').startsWith('<w:pgSz w:w="16838" w:h="23811"/>'), 'in the front matter too');
+
+    // A landscape template in two columns: tables are as wide as one of them. Written in UTF-16, for once.
+    const wide = withTemplate({
+      'word/document.xml': xml => Buffer.from('\ufeff' + xml.replace('UTF-8', 'UTF-16')
+        .replace('<w:pgSz w:w="10000" w:h="15000" w:code="9"/>', '<w:pgSz w:w="15000" w:h="10000" w:orient="landscape"/>')
+        .replace('<w:cols w:space="708"/>', '<w:cols w:num="2" w:space="700"/>'), 'utf16le')
+    }).readAsText('word/document.xml');
+    assert.ok(wide.includes('<w:pgSz w:w="15000" w:h="10000" w:orient="landscape"/>') && wide.includes('<w:cols w:num="2" w:space="700"/>'));
+    assert.ok(wide.includes('<w:gridCol w:w="5800"/>'), 'half of 15000 - 1000 - 1600 - 100 - 700');
+  });
+
+  test('docx reference: a template that cannot be used is refused, and the message says why', () => {
+    const refused = (bytes, pattern) => assert.throws(() => parseReferenceDocx(bytes, 'corp.dotx'), error => {
+      assert.ok(error.message.includes('corp.dotx'), error.message);
+      assert.ok(pattern.test(error.message), error.message);
+      return true;
+    });
+    const changed = (name, change) => templateBytes({ [name]: change });
+    refused(Buffer.from('# not Word'), /not a Word document/);
+    refused(Buffer.alloc(0), /not a Word document/);
+    refused(Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(600)]), /password.*\.doc\b/);
+    refused(createZip([{ name: 'a.txt', data: 'x' }]), /not a Word document/);
+    refused(changed('[Content_Types].xml', xml => xml.replace('wordprocessingml.template.main', 'spreadsheetml.sheet.main')), /not a Word document/);
+    refused(changed('word/_rels/document.xml.rels', xml => xml.replace(/<Relationship Id="rId1"[^>]*>/, '')), /no styles/);
+    refused(changed('word/styles.xml', xml => xml.slice(0, -20)), /word\/styles\.xml.*not well-formed/);
+    refused(changed('word/header1.xml', xml => xml.replace('</w:p>', '')), /word\/header1\.xml.*not well-formed/);
+    refused(changed('word/styles.xml', xml => xml.replace('?>', '?><!DOCTYPE x [<!ENTITY a "b">]>')), /not well-formed/);
+    refused(changed('word/media/image1.png', null), /word\/media\/image1\.png/);
+    refused(changed('word/_rels/header1.xml.rels', null), /word\/header1\.xml.*rId1/);
+    refused(changed('word/_rels/numbering.xml.rels', null), /word\/numbering\.xml.*rId1/);
+    refused(changed('word/_rels/header1.xml.rels', xml => xml.replace('media/image1.png', '../../../etc/passwd')), /etc\/passwd/);
+    refused(changed('word/_rels/header1.xml.rels', xml => xml.replace('media/image1.png', 'document.xml')), /damaged/);
+    refused(changed('_rels/.rels', xml => xml.replace(/http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006/g, 'http://purl.oclc.org/ooxml/officeDocument')), /Strict/);
+    refused(changed('word/styles.xml', xml => xml.replace(/w:/g, 'x:')), /word\/styles\.xml/);
+    const good = templateBytes();
+    refused(good.subarray(0, good.length - 40), /cut short/);
+    const flipped = Buffer.from(good);
+    flipped[good.indexOf('word/styles.xml') + 60] ^= 0xff;
+    refused(flipped, /word\/styles\.xml is damaged/);
+
+    assert.throws(() => readReferenceDocx(path.join(templateDir, 'none.dotx')), /not found.*none\.dotx/);
+    assert.throws(() => readReferenceDocx(templateDir), /not found/);
+  });
+
+  test('unzip and xmlread: a hostile file is refused quickly, whatever it claims', () => {
+    const zlib = require('zlib');
+    const { openZip } = require('../src/core/unzip');
+    const { parseXml } = require('../src/core/xmlread');
+    const entry = bytes => ({ central: bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 1, 2])) });
+
+    // 50 MB of zeros in 50 KB, claiming to be 100 bytes: unpacking stops there.
+    const bomb = createZip([{ name: 'bomb', data: Buffer.alloc(50 * 1024 * 1024) }]);
+    assert.ok(bomb.length < 100000);
+    const lying = Buffer.from(bomb);
+    lying.writeUInt32LE(100, entry(bomb).central + 24);
+    assert.throws(() => openZip(lying).read('bomb'), /bomb is damaged/);
+    assert.throws(() => openZip(bomb, { entry: 1024 }).read('bomb'), /too large/);
+    const two = openZip(createZip([{ name: 'a', data: 'x'.repeat(600) }, { name: 'b', data: 'x'.repeat(600) }]), { total: 1000 });
+    assert.strictEqual(two.read('a').length, 600);
+    assert.strictEqual(two.read('a').length, 600, 'read again without counting twice');
+    assert.throws(() => two.read('b'), /too large/);
+    assert.throws(() => openZip(createZip([{ name: 'a', data: 'x' }, { name: 'b', data: 'x' }]), { entries: 1 }), /more than 1/);
+    assert.throws(() => openZip(createZip([{ name: 'a', data: 'x' }, { name: 'a', data: 'y' }])), /twice/);
+
+    // Places outside the file.
+    const small = createZip([{ name: 'a', data: 'hello' }]);
+    for (const [field, value] of [[42, 0xfffffff0], [20, 0x7fffffff], [28, 0xffff]]) {
+      const bad = Buffer.from(small);
+      if (field === 28) bad.writeUInt16LE(value, entry(small).central + field);
+      else bad.writeUInt32LE(value, entry(small).central + field);
+      assert.throws(() => openZip(bad).read('a'), /damaged/);
+    }
+    const locked = Buffer.from(small);
+    locked.writeUInt16LE(1, entry(small).central + 8);
+    assert.throws(() => openZip(locked).read('a'), /password/);
+    assert.ok(zlib.crc32(openZip(small).read('a')) === zlib.crc32('hello'));
+
+    const started = Date.now();
+    for (const text of [
+      '<a>'.repeat(100000), `${'<a>'.repeat(300)}${'</a>'.repeat(300)}`, '<a '.repeat(200000), `<a${' '.repeat(500000)}`, `<a b="${'x'.repeat(500000)}`,
+      `<a ${'b=" '.repeat(100000)}`, '<!--'.repeat(100000), '<a>&x;</a>', '<a>&</a>', '<a b="&#"/>', '<a b="1" b="2"/>', '<a></b>', '<a/><b/>', 'x<a/>', '', '<!DOCTYPE a><a/>'
+    ]) {
+      assert.throws(() => parseXml(text), /not well-formed/, text.slice(0, 20));
+    }
+    assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
+    const tree = parseXml('\ufeff<?xml version="1.0"?><!-- <x> --><a b="1 &amp; &#x32;" __proto__="p"><c/>text<![CDATA[<no>]]><c d=\'"\'></c></a>\n');
+    assert.strictEqual(tree.attributes.b, '1 & 2');
+    assert.deepStrictEqual(tree.children.map(child => child.name), ['c', 'c']);
+    assert.strictEqual(tree.children[1].attributes.d, '"');
+
+    // Styles that are based on each other do not go round for ever.
+    const circle = xml => xml
+      .replace('<w:name w:val="Quote"/><w:basedOn w:val="Standard"/>', '<w:name w:val="Quote"/><w:basedOn w:val="Zitat2"/>')
+      .replace('</w:styles>', '<w:style w:type="paragraph" w:styleId="Zitat2"><w:name w:val="Q2"/><w:basedOn w:val="Zitat"/></w:style></w:styles>');
+    withTemplate({ 'word/styles.xml': circle });
+  });
+
+  test('cli: --reference-docx and "referenceDocx" in .mdpdfrc shape the Word output', () => {
+    const { spawnSync } = require('child_process');
+    const cliPath = path.join(__dirname, '..', 'bin', 'cli.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-pdf-reference-cli-'));
+    fs.mkdirSync(path.join(dir, '.git'));
+    fs.mkdirSync(path.join(dir, 'brand'));
+    fs.mkdirSync(path.join(dir, 'docs'));
+    fs.writeFileSync(path.join(dir, 'brand', 'corp.dotx'), templateBytes());
+    fs.writeFileSync(path.join(dir, 'docs', 'a.md'), '# One\n\nText\n');
+    const cli = (cwd, ...args) => spawnSync(process.execPath, [cliPath, ...args], { cwd: path.join(dir, cwd), encoding: 'utf8' });
+    const branded = name => checkDocxPackage(path.join(dir, 'docs', name)).readAsText('word/document.xml').includes('<w:pStyle w:val="berschrift1"/>');
+
+    const flag = cli('docs', 'a.md', '-f', 'docx', '-o', 'flag.docx', '--reference-docx', '../brand/corp.dotx');
+    assert.strictEqual(flag.status, 0, flag.stderr);
+    assert.ok(flag.stdout.includes('corp.dotx'));
+    assert.ok(branded('flag.docx'));
+    assert.strictEqual(cli('docs', 'a.md', '-f', 'docx', '-o', 'plain.docx').status, 0);
+    assert.ok(!branded('plain.docx'));
+
+    // In the config file the path is relative to that file, and other formats go on as before.
+    fs.writeFileSync(path.join(dir, '.mdpdfrc'), JSON.stringify({ referenceDocx: 'brand/corp.dotx' }));
+    const config = cli('docs', 'a.md', '-f', 'docx', '-o', 'config.docx');
+    assert.strictEqual(config.status, 0, config.stderr);
+    assert.ok(branded('config.docx'));
+    const html = cli('docs', 'a.md', '-f', 'html', '-o', 'a.html');
+    assert.strictEqual(html.status, 0, html.stderr);
+    assert.strictEqual(html.stderr, '');
+    // Asked for on the command line, it is said that it does nothing there.
+    const useless = cli('docs', 'a.md', '-f', 'html', '-o', 'b.html', '--reference-docx', '../brand/corp.dotx');
+    assert.strictEqual(useless.status, 0);
+    assert.ok(/--reference-docx.*-f docx/.test(useless.stderr), useless.stderr);
+
+    // A template that cannot be used: exit code 1, and nothing is written.
+    fs.writeFileSync(path.join(dir, 'brand', 'bad.dotx'), 'not Word');
+    for (const [file, message] of [['../brand/bad.dotx', /bad\.dotx.*not a Word document/], ['nope.docx', /not found.*nope\.docx/]]) {
+      const bad = cli('docs', 'a.md', '-f', 'docx', '-o', 'bad.docx', '--reference-docx', file);
+      assert.strictEqual(bad.status, 1);
+      assert.ok(message.test(bad.stderr), bad.stderr);
+      assert.ok(!fs.existsSync(path.join(dir, 'docs', 'bad.docx')));
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(templateDir, { recursive: true, force: true });
+  });
+
   await asyncTest('core.convertMarkdownToPdf: docx and epub are written without a browser; an unknown format is refused', async () => {
     const source = path.join(exportDir, 'book.md');
     fs.writeFileSync(source, exportSource, 'utf8');
@@ -1628,6 +1959,14 @@ Text`, { toc: true });
       assert.ok(bytes.includes(png));
     }
     await assert.rejects(convertMarkdownToPdf(source, null, { format: 'odt' }), /Unknown output format "odt"/);
+
+    // A Word template is followed in watch mode, and left alone by the other formats.
+    const referenceDocx = path.join(exportDir, 'corp.dotx');
+    fs.writeFileSync(referenceDocx, templateBytes());
+    const branded = await convertMarkdownToPdf(source, null, { format: 'docx', referenceDocx });
+    assert.ok(checkDocxPackage(branded.outputPath).getEntry('word/header1.xml'));
+    assert.deepStrictEqual(branded.includedFiles, [referenceDocx]);
+    assert.deepStrictEqual((await convertMarkdownToPdf(source, null, { format: 'epub', referenceDocx })).includedFiles, []);
     fs.rmSync(exportDir, { recursive: true, force: true });
   });
 
